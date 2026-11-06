@@ -1518,7 +1518,7 @@ void testCorruptedFile(QTemporaryDir& dir)
     CHECK(!arrayResult.ok() && arrayResult.error == LoadError::Parse, "根节点为数组返回 LoadError::Parse");
 }
 
-// 阶段14 改写：版本受理区间 [1, 6]——v7（未来版本）拒载；v1 存档（无 prepAreas
+// 版本受理区间 [1, 7]——v8（未来版本）拒载；v1 存档（无 prepAreas
 // 节点）宽容迁移为空列表；v2 存档（prepAreas 元素无 color 键）宽容迁移为派生态；
 // v3 存档（无 paths 节点）宽容迁移为空路径列表；v4 存档（对象无道具字段）宽容
 // 缺省（仿 testParentGroupJson 的剥字段兼容模式）
@@ -1526,12 +1526,12 @@ void testVersionMismatch(QTemporaryDir& dir)
 {
     QJsonObject root = JsonStore::toJson(FileData::createDefault());
 
-    root[QStringLiteral("version")] = 7;
-    const QString futurePath = dir.filePath(QStringLiteral("v7.json"));
+    root[QStringLiteral("version")] = 8;
+    const QString futurePath = dir.filePath(QStringLiteral("v8.json"));
     writeTextFile(futurePath, QJsonDocument(root).toJson());
     const LoadResult futureResult = JsonStore::load(futurePath);
     CHECK(!futureResult.ok() && futureResult.error == LoadError::UnsupportedVersion,
-          "version=7（高于当前）返回 LoadError::UnsupportedVersion");
+          "version=8（高于当前）返回 LoadError::UnsupportedVersion");
 
     root[QStringLiteral("version")] = 0;
     const QString lowPath = dir.filePath(QStringLiteral("v0.json"));
@@ -3377,6 +3377,156 @@ void testResources(QTemporaryDir& dir)
           "阶段14：业务添加入口统一 trim 别名");
 }
 
+void testAudioTimeline(QTemporaryDir& dir)
+{
+    CHECK(FileData::createDefault().timeline.audioTracks.isEmpty(),
+          "音频：默认无音轨");
+    QJsonObject defaultRoot = JsonStore::toJson(FileData::createDefault());
+    CHECK(defaultRoot.value(QStringLiteral("timeline")).toObject()
+              .value(QStringLiteral("audioTracks")).isArray(),
+          "音频：v7 恒写 audioTracks 数组");
+
+    QJsonObject legacyRoot = defaultRoot;
+    legacyRoot[QStringLiteral("version")] = 6;
+    QJsonObject legacyTimeline = legacyRoot.value(QStringLiteral("timeline")).toObject();
+    legacyTimeline.remove(QStringLiteral("audioTracks"));
+    legacyRoot[QStringLiteral("timeline")] = legacyTimeline;
+    const QString legacyPath = dir.filePath(QStringLiteral("v6-no-audio-tracks.json"));
+    writeTextFile(legacyPath, QJsonDocument(legacyRoot).toJson());
+    const LoadResult legacy = JsonStore::load(legacyPath);
+    CHECK(legacy.ok() && legacy.data.timeline.audioTracks.isEmpty()
+              && legacy.data.version == kFileDataVersion,
+          "音频：v6 缺 audioTracks 迁移为空并升至 v7");
+
+    RuntimeData runtime;
+    EditorCore core(&runtime);
+    ResourceData audio;
+    audio.id = QStringLiteral("res-audio");
+    audio.type = ResourceType::Audio;
+    audio.name = QStringLiteral("配乐");
+    audio.originalName = QStringLiteral("music.mp3");
+    audio.relativePath = QStringLiteral("audio/music.mp3");
+    CHECK(core.addResources({ audio }), "音频：添加音频资源");
+    const QString track1 = core.addAudioTrack();
+    const QString track2 = core.addAudioTrack();
+    CHECK(!track1.isEmpty() && !track2.isEmpty() && track1 != track2,
+          "音频：创建两条独立音轨");
+
+    AudioClipData clip1;
+    clip1.id = QStringLiteral("clip-1");
+    clip1.resourceId = audio.id;
+    clip1.start = 2.0;
+    clip1.duration = 5.0;
+    CHECK(core.addAudioClip(track1, clip1), "音频：第一轨添加片段");
+    AudioClipData clip2 = clip1;
+    clip2.id = QStringLiteral("clip-2");
+    clip2.start = 1.0;
+    clip2.duration = 6.0;
+    CHECK(core.addAudioClip(track2, clip2), "音频：跨轨允许时间重叠");
+    AudioClipData overlap = clip1;
+    overlap.id = QStringLiteral("clip-overlap");
+    overlap.start = 6.0;
+    overlap.duration = 2.0;
+    CHECK(!core.addAudioClip(track1, overlap), "音频：同轨重叠拒绝");
+    overlap.start = 20.0;
+    CHECK(core.addAudioClip(track2, overlap),
+          "音频：不同片段可使用独立 id 添加");
+    CHECK(core.findAudioClip(track2, overlap.id) != nullptr,
+          "音频：第二轨第二片段存在");
+
+    CHECK(core.trimAudioClip(track1, clip1.id, 3.0, 1.0, 4.0),
+          "音频：左裁剪同步调整起点与源起点");
+    const AudioClipData* trimmed = core.findAudioClip(track1, clip1.id);
+    CHECK(trimmed && trimmed->start == 3.0 && trimmed->sourceStart == 1.0
+              && trimmed->duration == 4.0,
+          "音频：裁剪字段生效");
+    CHECK(core.undo(), "音频：撤销裁剪");
+    trimmed = core.findAudioClip(track1, clip1.id);
+    CHECK(trimmed && trimmed->start == 2.0 && trimmed->sourceStart == 0.0
+              && trimmed->duration == 5.0,
+          "音频：裁剪撤销完整还原");
+    CHECK(core.redo(), "音频：重做裁剪");
+    CHECK(!core.trimAudioClip(track1, clip1.id, -1.0, 0.0, 4.0),
+          "音频：负起点裁剪拒绝");
+    CHECK(!core.trimAudioClip(track1, clip1.id, 3.0, 1.0, 5.0),
+          "音频：媒体时长未知时禁止向右扩展");
+
+    CHECK(core.removeAudioClip(track2, clip2.id), "音频：删除片段");
+    CHECK(core.findAudioClip(track2, clip2.id) == nullptr, "音频：片段已删除");
+    CHECK(core.undo() && core.findAudioClip(track2, clip2.id) != nullptr,
+          "音频：撤销删除片段");
+    CHECK(core.removeAudioTrack(track2), "音频：删除含片段音轨");
+    CHECK(core.findAudioTrack(track2) == nullptr, "音频：音轨已删除");
+    CHECK(core.undo() && core.findAudioTrack(track2) != nullptr
+              && core.findAudioClip(track2, clip2.id) != nullptr,
+          "音频：撤销删除音轨恢复全部片段");
+
+    ResourceData imported;
+    imported.id = QStringLiteral("res-imported");
+    imported.type = ResourceType::Audio;
+    imported.name = QStringLiteral("导入音频");
+    imported.originalName = QStringLiteral("imported.wav");
+    imported.relativePath = QStringLiteral("audio/imported.wav");
+    AudioClipData importedClip;
+    importedClip.id = QStringLiteral("clip-imported");
+    importedClip.resourceId = imported.id;
+    importedClip.start = 65.0;
+    importedClip.duration = 6.0;
+    CHECK(core.importAudioClip(track2, imported, importedClip),
+          "音频：外部导入资源与片段一次提交");
+    CHECK(runtime.fileData().timeline.duration == 71.0,
+          "音频：总时长延长到导入片段末尾");
+    CHECK(core.undo() && core.findResource(imported.id) == nullptr
+              && core.findAudioClip(track2, importedClip.id) == nullptr
+              && runtime.fileData().timeline.duration == 60.0,
+          "音频：复合导入一步撤销资源、片段与时长");
+    CHECK(core.redo() && core.findResource(imported.id) != nullptr
+              && core.findAudioClip(track2, importedClip.id) != nullptr
+              && runtime.fileData().timeline.duration == 71.0,
+          "音频：复合导入重做完整恢复");
+
+    CHECK(core.removeResource(audio.id), "音频：移除被引用资源不级联删除片段");
+    CHECK(core.findResource(audio.id) == nullptr
+              && core.findAudioClip(track1, clip1.id) != nullptr,
+          "音频：片段保留悬空资源引用");
+    const FileData dangling = runtime.fileData();
+    const QString danglingPath = dir.filePath(QStringLiteral("audio-dangling.json"));
+    CHECK(JsonStore::save(danglingPath, dangling).ok, "音频：悬空引用存档可保存");
+    const LoadResult danglingLoaded = JsonStore::load(danglingPath);
+    CHECK(danglingLoaded.ok() && danglingLoaded.data.timeline == dangling.timeline
+              && danglingLoaded.data.resources.size() == 1
+              && danglingLoaded.data.resources.first().id == imported.id,
+          "音频：悬空引用存档可加载，片段与其他资源不变");
+    CHECK(!core.rebindAudioClip(track1, clip1.id, QStringLiteral("missing-resource")),
+          "音频：重新引用拒绝不存在的资源");
+    CHECK(core.undo() && core.findResource(audio.id) != nullptr,
+          "音频：撤销移除资源后引用恢复");
+
+    QJsonObject invalidRoot = JsonStore::toJson(dangling);
+    QJsonObject invalidTimeline = invalidRoot.value(QStringLiteral("timeline")).toObject();
+    QJsonArray invalidTracks = invalidTimeline.value(QStringLiteral("audioTracks")).toArray();
+    QJsonObject invalidTrack = invalidTracks.at(0).toObject();
+    QJsonArray invalidClips = invalidTrack.value(QStringLiteral("clips")).toArray();
+    QJsonObject duplicateClip = invalidClips.at(0).toObject();
+    duplicateClip[QStringLiteral("id")] = QStringLiteral("clip-invalid-overlap");
+    invalidClips.append(duplicateClip);
+    invalidTrack[QStringLiteral("clips")] = invalidClips;
+    invalidTracks[0] = invalidTrack;
+    invalidTimeline[QStringLiteral("audioTracks")] = invalidTracks;
+    invalidRoot[QStringLiteral("timeline")] = invalidTimeline;
+    const LoadResult invalidOverlap = JsonStore::fromJson(invalidRoot);
+    CHECK(!invalidOverlap.ok() && invalidOverlap.error == LoadError::InvalidData,
+          "音频：非法同轨重叠存档拒载");
+
+    FileData wrongType = dangling;
+    ResourceData image = audio;
+    image.type = ResourceType::Image;
+    wrongType.resources.append(image);
+    const LoadResult invalidType = JsonStore::fromJson(JsonStore::toJson(wrongType));
+    CHECK(!invalidType.ok() && invalidType.error == LoadError::InvalidData,
+          "音频：片段引用图片资源拒载");
+}
+
 int main(int argc, char* argv[])
 {
     QCoreApplication app(argc, argv);
@@ -3420,6 +3570,7 @@ int main(int argc, char* argv[])
     testPaths();
     testPropFields(dir);
     testResources(dir);
+    testAudioTimeline(dir);
     testShapeEditing();
     testBlocking();
     testTransformBlocking();

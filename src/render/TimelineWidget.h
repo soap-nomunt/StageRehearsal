@@ -19,6 +19,11 @@
 
 #include <QWidget>
 
+#include <QHash>
+#include <QString>
+
+#include <functional>
+
 class EditorCore;
 class QComboBox;
 class QLabel;
@@ -28,7 +33,9 @@ class TimelineCanvas;
 class TimelineWidget : public QWidget {
     Q_OBJECT
 public:
-    explicit TimelineWidget(EditorCore* editorCore, QWidget* parent = nullptr);
+    using SaveGate = std::function<bool()>;
+
+    TimelineWidget(EditorCore* editorCore, SaveGate ensureSaved, QWidget* parent = nullptr);
 
     // 布局常量（名列宽/标尺高/标签行高；供自测换算坐标）
     static constexpr int kNameColW = 140;
@@ -39,17 +46,36 @@ public:
 
     // 供自测：对象轨道上时刻 t 处的画布坐标（无轨道返回 (-1,-1)）
     QPoint canvasPosFor(const QString& objectId, double t) const;
+    QPoint canvasPosForAudioClip(const QString& trackId, const QString& clipId) const;
 
 private:
+    struct ResourceProbeHandlers {
+        std::function<void(qint64)> ready;
+        std::function<void(const QString&)> failed;
+    };
+
     void updateTransport(); // 播放按钮文案 / 时刻读数 / 打帧按钮可用性
     void addLabelAtCursor(); // “＋标签”：游标处添加，自动命名 第N幕（去重）
+    void addAudioTrack();
+    QString targetAudioTrackId();
+    void importAudioAtCursor();
+    void importAudioToTrack(const QString& trackId);
+    void addExistingAudioToTrack(const QString& trackId);
+    void beginAddExistingAudio(const QString& trackId, const QString& resourceId);
+    void rebindAudioClip(const QString& trackId, const QString& clipId);
 
     EditorCore* m_editorCore = nullptr; // 不拥有
+    SaveGate m_ensureSaved;
 
     QPushButton* m_keyframeButton = nullptr;
     QPushButton* m_playButton = nullptr;
     QComboBox* m_speedCombo = nullptr;
     QLabel* m_timeReadout = nullptr;
     QPushButton* m_addLabelButton = nullptr;
+    QPushButton* m_addAudioTrackButton = nullptr;
+    QPushButton* m_importAudioButton = nullptr;
     TimelineCanvas* m_canvas = nullptr;
+    QHash<QString, std::function<void(qint64, const QString&)>> m_fileProbeHandlers;
+    QHash<QString, QHash<QString, ResourceProbeHandlers>> m_resourceProbeHandlers;
+    QHash<QString, QString> m_audioRebindTokens;
 };

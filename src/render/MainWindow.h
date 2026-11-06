@@ -6,6 +6,7 @@
 class QAction;
 class QCloseEvent;
 class QDockWidget;
+class QShowEvent;
 class EditorCore;
 class HierarchyPanel;
 class InspectorPanel;
@@ -43,6 +44,7 @@ public:
     bool runStartDialogLoop();
 
 protected:
+    void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override; // 过同一未保存门卫，取消则 ignore()
 
 private:
@@ -69,6 +71,7 @@ private:
     SettingsWindow* m_settingsWindow = nullptr; // 设置窗口单例（懒创建；关闭只隐藏不销毁）
     ResourceWindow* m_resourceWindow = nullptr; // 默认位于 Hierarchy 下方、时间轴左侧
     QList<QDockWidget*> m_docks;
+    bool m_applyDefaultResourceLayoutOnShow = true;
 
     QAction* m_undoAction = nullptr;
     QAction* m_redoAction = nullptr;

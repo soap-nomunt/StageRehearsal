@@ -26,6 +26,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QShowEvent>
 #include <QTimer>
 
 namespace {
@@ -90,6 +91,8 @@ MainWindow::MainWindow(QWidget* parent)
         restoreState(savedState);
         if (!savedState.contains("resourceDock"))
             applyDefaultResourceLayout();
+        else
+            m_applyDefaultResourceLayoutOnShow = false;
     }
 }
 
@@ -283,9 +286,20 @@ bool MainWindow::saveWithDialog()
     return saveToPath(path);
 }
 
+void MainWindow::showEvent(QShowEvent* event)
+{
+    QMainWindow::showEvent(event);
+    if (m_applyDefaultResourceLayoutOnShow) {
+        m_applyDefaultResourceLayoutOnShow = false;
+        QTimer::singleShot(0, this, [this] { applyDefaultResourceLayout(); });
+    }
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     if (maybeCloseOrContinue()) {
+        m_editorCore->timelinePlayer()->pause();
+        m_editorCore->previewPlayer()->stop();
         // 确认关闭才持久化布局（阶段9）；QSettings 写失败静默跳过，不影响关闭
         saveWindowLayout();
         event->accept();
@@ -329,6 +343,8 @@ void MainWindow::closeProject()
         return; // 门卫取消：留在原项目
     // 回启动页（与启动时同一页：取消它 = 退出程序）。该退出路径不走 closeEvent，
     // 退出前补一次布局落盘，与正常退出行为一致
+    m_editorCore->timelinePlayer()->pause();
+    m_editorCore->previewPlayer()->stop();
     hide();
     if (!runStartDialogLoop()) {
         saveWindowLayout();
@@ -379,7 +395,11 @@ void MainWindow::setupDockPanels()
 
     auto* timelineDock = new QDockWidget(QStringLiteral("时间轴"), this);
     timelineDock->setObjectName(QStringLiteral("timelineDock"));
-    m_timelineWidget = new TimelineWidget(m_editorCore, timelineDock);
+    m_timelineWidget = new TimelineWidget(m_editorCore, [this] {
+        if (!m_runtimeData->currentFilePath().isEmpty())
+            return true;
+        return saveWithDialog();
+    }, timelineDock);
     timelineDock->setWidget(m_timelineWidget);
     splitDockWidget(resourceDock, timelineDock, Qt::Horizontal);
     m_docks.append(timelineDock);
@@ -407,7 +427,10 @@ void MainWindow::applyDefaultResourceLayout()
     resourceDock->show();
     splitDockWidget(resourceDock, timelineDock, Qt::Horizontal);
     const int leftWidth = qMax(220, hierarchyDock->sizeHint().width());
-    resizeDocks({ hierarchyDock, resourceDock }, { leftWidth, leftWidth }, Qt::Horizontal);
+    resizeDocks({ hierarchyDock }, { leftWidth }, Qt::Horizontal);
+    const int bottomWidth = resourceDock->width() + timelineDock->width();
+    resizeDocks({ resourceDock, timelineDock },
+                { leftWidth, qMax(1, bottomWidth - leftWidth) }, Qt::Horizontal);
     resizeDocks({ resourceDock, timelineDock }, { 260, 260 }, Qt::Vertical);
 }
 

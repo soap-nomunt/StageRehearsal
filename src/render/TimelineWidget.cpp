@@ -2,23 +2,32 @@
 
 #include "business/EditorCore.h"
 #include "business/SelectionModel.h"
+#include "business/TimelineAudioPlayer.h"
 #include "business/TimelinePlayer.h"
+#include "data/ResourceFiles.h"
 #include "data/RuntimeData.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMediaFormat>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
+#include <QSizePolicy>
+#include <QToolBar>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -27,7 +36,10 @@
 namespace {
 
 constexpr int kTrackRowH = 26;  // 对象轨道行高
+constexpr int kAudioTrackRowH = 34;
 constexpr int kGroupRowH = 20;  // 同类分组标题行高
+constexpr double kAudioTrimHandlePx = 6.0;
+constexpr double kMinAudioClipDuration = 0.1;
 constexpr int kRightPad = 40;   // 时长右侧留白（px）
 constexpr double kMinPxPerSec = 2.0;
 constexpr double kMaxPxPerSec = 200.0;
@@ -47,6 +59,48 @@ QString groupTitle(ObjectType type, int count)
     case ObjectType::Group:  stem = QStringLiteral("空对象"); break; // 不出现在轨道区
     }
     return QStringLiteral("%1（%2）").arg(stem).arg(count);
+}
+
+bool chooseAudioResource(QWidget* parent, EditorCore* core, const QString& title,
+                         QString& resourceId)
+{
+    QStringList names;
+    QList<QString> ids;
+    for (const ResourceData& resource : core->runtimeData()->fileData().resources) {
+        if (resource.type != ResourceType::Audio)
+            continue;
+        names.append(resource.name);
+        ids.append(resource.id);
+    }
+    if (names.isEmpty()) {
+        QMessageBox::information(parent, title, QStringLiteral("资源库中没有可用音频。"));
+        return false;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getItem(parent, title, QStringLiteral("音频资源"),
+                                               names, 0, false, &ok);
+    if (!ok)
+        return false;
+    const int index = names.indexOf(name);
+    if (index < 0)
+        return false;
+    resourceId = ids.at(index);
+    return true;
+}
+
+bool audioFormatForSuffix(const QString& suffix, QMediaFormat::FileFormat& format)
+{
+    if (suffix == QLatin1String("mp3"))  { format = QMediaFormat::MP3; return true; }
+    if (suffix == QLatin1String("wav"))  { format = QMediaFormat::Wave; return true; }
+    if (suffix == QLatin1String("flac")) { format = QMediaFormat::FLAC; return true; }
+    if (suffix == QLatin1String("ogg") || suffix == QLatin1String("oga")) {
+        format = QMediaFormat::Ogg;
+        return true;
+    }
+    if (suffix == QLatin1String("m4a"))  { format = QMediaFormat::Mpeg4Audio; return true; }
+    if (suffix == QLatin1String("aac"))  { format = QMediaFormat::AAC; return true; }
+    if (suffix == QLatin1String("wma"))  { format = QMediaFormat::WMA; return true; }
+    return false;
 }
 
 } // namespace
@@ -75,6 +129,34 @@ public:
 
     double pxPerSec() const { return m_pxPerSec; }
 
+    std::function<void(const QString&)> onImportAudio;
+    std::function<void(const QString&)> onAddExistingAudio;
+    std::function<void(const QString&)> onRemoveAudioTrack;
+    std::function<void(const QString&, const QString&)> onRebindAudioClip;
+
+    QString selectedAudioTrackId() const
+    {
+        if (m_sel == CanvasSel::AudioTrack || m_sel == CanvasSel::AudioClip)
+            return m_selectedAudioTrackId;
+        return QString();
+    }
+
+    void selectAudioTrackById(const QString& trackId) { selectAudioTrack(trackId); }
+    void selectAudioClipById(const QString& trackId, const QString& clipId)
+    {
+        selectAudioClip(trackId, clipId);
+    }
+
+    void clearAudioSelection()
+    {
+        if (m_sel != CanvasSel::AudioTrack && m_sel != CanvasSel::AudioClip)
+            return;
+        m_sel = CanvasSel::None;
+        m_selectedAudioTrackId.clear();
+        m_selectedAudioClipId.clear();
+        update();
+    }
+
     void clearKeySelection()
     {
         m_selectedKeys.clear();
@@ -97,6 +179,20 @@ public:
         return -1;
     }
 
+    QPoint audioClipPoint(const QString& trackId, const QString& clipId) const
+    {
+        const AudioClipData* clip = m_core->findAudioClip(trackId, clipId);
+        if (!clip)
+            return QPoint(-1, -1);
+        for (const Row& row : m_rows) {
+            if (row.kind == Row::Kind::AudioTrack && row.audioTrackId == trackId) {
+                return QPoint(static_cast<int>(timeToX(clip->start + clip->duration / 2.0)),
+                              row.top + row.height / 2);
+            }
+        }
+        return QPoint(-1, -1);
+    }
+
     void rebuildRows()
     {
         m_rows.clear();
@@ -104,6 +200,15 @@ public:
         m_rows.append(Row { Row::Kind::Labels, ObjectType::Actor, QString(), QString(), 0, TimelineWidget::kLabelRowH });
 
         const FileData& file = m_core->runtimeData()->fileData();
+        m_missingAudioFiles.clear();
+        for (const ResourceData& resource : file.resources) {
+            if (resource.type != ResourceType::Audio)
+                continue;
+            const QString path = ResourceFiles::resolveResourcePath(
+                m_core->runtimeData()->currentFilePath(), resource.relativePath);
+            if (path.isEmpty() || !QFileInfo::exists(path))
+                m_missingAudioFiles.insert(resource.id);
+        }
         for (ObjectType type : { ObjectType::Actor, ObjectType::Screen, ObjectType::Prop }) {
             int count = 0;
             for (const ObjectData& object : file.objects)
@@ -115,6 +220,15 @@ public:
             for (const ObjectData& object : file.objects) {
                 if (object.type == type)
                     m_rows.append(Row { Row::Kind::Track, type, object.id, object.name, 0, kTrackRowH });
+            }
+        }
+        m_rows.append(Row { Row::Kind::AudioGroupHeader, ObjectType::Actor, QString(),
+                            QStringLiteral("音频（%1）").arg(file.timeline.audioTracks.size()),
+                            0, kGroupRowH });
+        if (!m_collapsedGroups.contains(QStringLiteral("audio"))) {
+            for (const AudioTrackData& track : file.timeline.audioTracks) {
+                m_rows.append(Row { Row::Kind::AudioTrack, ObjectType::Actor, QString(),
+                                    track.name, 0, kAudioTrackRowH, track.id });
             }
         }
 
@@ -148,6 +262,17 @@ public:
             m_selectedLabel = -1;
             m_sel = CanvasSel::None;
         }
+        if (m_sel == CanvasSel::AudioTrack
+            && !m_core->findAudioTrack(m_selectedAudioTrackId)) {
+            m_selectedAudioTrackId.clear();
+            m_sel = CanvasSel::None;
+        }
+        if (m_sel == CanvasSel::AudioClip
+            && !m_core->findAudioClip(m_selectedAudioTrackId, m_selectedAudioClipId)) {
+            m_selectedAudioTrackId.clear();
+            m_selectedAudioClipId.clear();
+            m_sel = CanvasSel::None;
+        }
 
         // 命令提交后防御（阶段12）：剔除失效帧引用后重派生段——
         // 帧不存在或相邻性被破坏（段内打帧/移帧/删帧/撤销重做）即清除双帧态
@@ -169,9 +294,16 @@ public:
             m_selectedTrackId = id;
             m_selectedKeys.clear();
             m_selectedLabel = -1;
+            m_selectedAudioTrackId.clear();
+            m_selectedAudioClipId.clear();
         } else if (m_sel == CanvasSel::Track) {
             m_sel = CanvasSel::None;
             m_selectedTrackId.clear();
+        } else if (!m_core->selection()->isEmpty()
+                   && (m_sel == CanvasSel::AudioTrack || m_sel == CanvasSel::AudioClip)) {
+            m_sel = CanvasSel::None;
+            m_selectedAudioTrackId.clear();
+            m_selectedAudioClipId.clear();
         }
         updateActiveSegment(); // 轨道选中变化清除双帧态（阶段12）
         update();
@@ -200,9 +332,11 @@ protected:
                 painter.fillRect(rect, QColor(QStringLiteral("#24292e")));
                 break;
             case Row::Kind::GroupHeader:
+            case Row::Kind::AudioGroupHeader:
                 painter.fillRect(rect, QColor(QStringLiteral("#383c42")));
                 break;
             case Row::Kind::Track:
+            case Row::Kind::AudioTrack:
                 painter.fillRect(rect, (trackIndex++ % 2 == 0)
                                            ? QColor(QStringLiteral("#2f2f2f"))
                                            : QColor(QStringLiteral("#333333")));
@@ -303,6 +437,43 @@ protected:
             }
         }
 
+        for (const Row& row : m_rows) {
+            if (row.kind != Row::Kind::AudioTrack)
+                continue;
+            const AudioTrackData* track = m_core->findAudioTrack(row.audioTrackId);
+            if (!track)
+                continue;
+            for (const AudioClipData& stored : track->clips) {
+                const bool dragged = m_audioDragging && m_selectedAudioTrackId == track->id
+                    && m_selectedAudioClipId == stored.id;
+                const AudioClipData& clip = dragged ? m_audioGhostClip : stored;
+                const QRectF rect(timeToX(clip.start), row.top + 3.0,
+                                  qMax(2.0, clip.duration * m_pxPerSec), row.height - 6.0);
+                const bool selected = m_sel == CanvasSel::AudioClip
+                    && m_selectedAudioTrackId == track->id && m_selectedAudioClipId == clip.id;
+                const ResourceData* resource = m_core->findResource(clip.resourceId);
+                const bool fileMissing = resource && m_missingAudioFiles.contains(resource->id);
+                const bool unavailable = !resource || fileMissing;
+                painter.setPen(QPen(selected ? QColor(Qt::white) : QColor(QStringLiteral("#202020")),
+                                    selected ? 2.0 : 1.0));
+                painter.setBrush(unavailable ? QColor(QStringLiteral("#8a3f46"))
+                                             : QColor(QStringLiteral("#376f8c")));
+                painter.drawRect(rect);
+                painter.setPen(unavailable ? QColor(QStringLiteral("#ffd7d7"))
+                                           : QColor(QStringLiteral("#d4edf7")));
+                const QString label = !resource ? QStringLiteral("引用资源丢失")
+                    : fileMissing ? QStringLiteral("音频文件缺失") : resource->name;
+                const int textWidth = qMax(0, static_cast<int>(rect.width()) - 14);
+                painter.drawText(rect.adjusted(7.0, 0.0, -7.0, 0.0), Qt::AlignVCenter,
+                                 painter.fontMetrics().elidedText(label, Qt::ElideRight, textWidth));
+                painter.setPen(QColor(QStringLiteral("#b8d8e6")));
+                painter.drawLine(QPointF(rect.left() + 2.0, rect.top() + 3.0),
+                                 QPointF(rect.left() + 2.0, rect.bottom() - 3.0));
+                painter.drawLine(QPointF(rect.right() - 2.0, rect.top() + 3.0),
+                                 QPointF(rect.right() - 2.0, rect.bottom() - 3.0));
+            }
+        }
+
         // ---- 游标（选中态加粗/亮色）----
         {
             const bool cursorSelected = m_sel == CanvasSel::Cursor;
@@ -342,11 +513,13 @@ protected:
                 painter.drawText(cell, Qt::AlignVCenter | Qt::AlignRight,
                                  QStringLiteral("场次标签 "));
                 break;
-            case Row::Kind::GroupHeader: {
+            case Row::Kind::GroupHeader:
+            case Row::Kind::AudioGroupHeader: {
                 painter.setFont(bold);
                 painter.setPen(QColor(QStringLiteral("#dddddd")));
-                const bool collapsed =
-                    m_collapsedGroups.contains(objectTypeToString(row.group));
+                const bool collapsed = row.kind == Row::Kind::AudioGroupHeader
+                    ? m_collapsedGroups.contains(QStringLiteral("audio"))
+                    : m_collapsedGroups.contains(objectTypeToString(row.group));
                 painter.drawText(cell.adjusted(6, 0, 0, 0), Qt::AlignVCenter,
                                  (collapsed ? QStringLiteral("▸ ")
                                             : QStringLiteral("▾ ")) + row.title);
@@ -369,6 +542,18 @@ protected:
                                                                   cell.width() - 24));
                 break;
             }
+            case Row::Kind::AudioTrack: {
+                const bool selected = (m_sel == CanvasSel::AudioTrack
+                                       || m_sel == CanvasSel::AudioClip)
+                    && m_selectedAudioTrackId == row.audioTrackId;
+                if (selected)
+                    painter.fillRect(cell, QColor(QStringLiteral("#2d3a4a")));
+                painter.setPen(QColor(QStringLiteral("#cccccc")));
+                painter.drawText(cell.adjusted(8, 0, 0, 0), Qt::AlignVCenter,
+                                 painter.fontMetrics().elidedText(row.title, Qt::ElideRight,
+                                                                  cell.width() - 10));
+                break;
+            }
             }
         }
         painter.setPen(QColor(QStringLiteral("#111111")));
@@ -389,8 +574,10 @@ protected:
 
         if (inNameCol(m_pressPos.x())) {
             // 冻结名列：分组标题切换折叠；轨道名点击选中轨道（联动对象选中）
-            if (row && row->kind == Row::Kind::GroupHeader) {
-                const QString key = objectTypeToString(row->group);
+            if (row && (row->kind == Row::Kind::GroupHeader
+                        || row->kind == Row::Kind::AudioGroupHeader)) {
+                const QString key = row->kind == Row::Kind::AudioGroupHeader
+                    ? QStringLiteral("audio") : objectTypeToString(row->group);
                 if (m_collapsedGroups.contains(key))
                     m_collapsedGroups.remove(key);
                 else
@@ -398,12 +585,33 @@ protected:
                 rebuildRows();
             } else if (row && row->kind == Row::Kind::Track) {
                 selectTrack(row->objectId);
+            } else if (row && row->kind == Row::Kind::AudioTrack) {
+                selectAudioTrack(row->audioTrackId);
             }
             return;
         }
 
         if (!row)
             return;
+
+        if (row->kind == Row::Kind::AudioTrack) {
+            QString clipId;
+            AudioHit hit = AudioHit::None;
+            if (audioClipAt(m_pressPos, clipId, hit)) {
+                selectAudioClip(row->audioTrackId, clipId);
+                m_audioDragArmed = hit == AudioHit::Left || hit == AudioHit::Right;
+                m_audioDragHit = hit;
+                m_audioOriginalClip = *m_core->findAudioClip(row->audioTrackId, clipId);
+                m_audioGhostClip = m_audioOriginalClip;
+            } else if (cursorHit(m_pressPos)) {
+                selectCursor();
+                m_scrubbing = true;
+                scrubToX(m_pressPos.x());
+            } else {
+                selectAudioTrack(row->audioTrackId);
+            }
+            return;
+        }
 
         // 命中优先级（自上而下）：关键帧点 > 场次标签 > 游标手柄/线 > 轨道行 > 空白
         if (row->kind == Row::Kind::Track) {
@@ -465,6 +673,40 @@ protected:
             scrubToX(pos.x());
             return;
         }
+        if (m_audioDragArmed
+            && (pos - m_pressPos).manhattanLength() >= QApplication::startDragDistance()) {
+            m_audioDragArmed = false;
+            m_audioDragging = true;
+        }
+        if (m_audioDragging) {
+            m_audioGhostClip = m_audioOriginalClip;
+            if (m_audioDragHit == AudioHit::Left) {
+                const double minStart = qMax(0.0, m_audioOriginalClip.start
+                                                   - m_audioOriginalClip.sourceStart);
+                const double maxStart = m_audioOriginalClip.end() - kMinAudioClipDuration;
+                const double start = qBound(minStart, snapTime(xToTime(pos.x())), maxStart);
+                const double delta = start - m_audioOriginalClip.start;
+                m_audioGhostClip.start = start;
+                m_audioGhostClip.sourceStart = m_audioOriginalClip.sourceStart + delta;
+                m_audioGhostClip.duration = m_audioOriginalClip.duration - delta;
+            } else if (m_audioDragHit == AudioHit::Right) {
+                double sourceDuration = m_audioOriginalClip.sourceStart
+                    + m_audioOriginalClip.duration;
+                const qint64 mediaMs =
+                    m_core->audioPlayer()->resourceDuration(m_audioOriginalClip.resourceId);
+                if (mediaMs > 0)
+                    sourceDuration = mediaMs / 1000.0;
+                const double minEnd = m_audioOriginalClip.start + kMinAudioClipDuration;
+                const double maxEnd = m_audioOriginalClip.start + sourceDuration
+                    - m_audioOriginalClip.sourceStart;
+                const double end = maxEnd < minEnd
+                    ? m_audioOriginalClip.end()
+                    : qBound(minEnd, snapTime(xToTime(pos.x())), maxEnd);
+                m_audioGhostClip.duration = end - m_audioOriginalClip.start;
+            }
+            update();
+            return;
+        }
         if (m_keyDragArmed
             && (pos - m_pressPos).manhattanLength() >= QApplication::startDragDistance()) {
             m_keyDragArmed = false;
@@ -493,6 +735,15 @@ protected:
             return;
         }
         m_scrubbing = false;
+        if (m_audioDragging) {
+            if (m_audioDragHit != AudioHit::Body) {
+                m_core->trimAudioClip(m_selectedAudioTrackId, m_selectedAudioClipId,
+                                      m_audioGhostClip.start, m_audioGhostClip.sourceStart,
+                                      m_audioGhostClip.duration);
+            }
+            m_audioDragging = false;
+        }
+        m_audioDragArmed = false;
         if (m_keyDragging) {
             // 松开一次性提交改时刻命令（吸附 0.1s；无变更由入口丢弃），选中跟随新时刻
             if (m_core->moveKeyframe(m_dragId, m_dragOldT, m_dragGhostT)) {
@@ -532,6 +783,22 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override
     {
         const QPoint pos = event->pos();
+
+        QString audioClipId;
+        AudioHit audioHit = AudioHit::None;
+        if (audioClipAt(pos, audioClipId, audioHit)) {
+            const QString trackId = rowAtY(pos.y())->audioTrackId;
+            selectAudioClip(trackId, audioClipId);
+            QMenu menu(this);
+            QAction* rebindAction = menu.addAction(QStringLiteral("重新引用音频…"));
+            QAction* removeAction = menu.addAction(QStringLiteral("删除片段(&D)"));
+            QAction* chosen = menu.exec(event->globalPos());
+            if (chosen == rebindAction && onRebindAudioClip)
+                onRebindAudioClip(trackId, audioClipId);
+            else if (chosen == removeAction)
+                m_core->removeAudioClip(trackId, audioClipId);
+            return;
+        }
 
         // 关键帧右键：复制 / 粘贴（游标处，剪贴板空则禁用）/ 删除（作用于当前选中集）
         QString keyId;
@@ -576,8 +843,25 @@ protected:
             return;
         }
 
-        // 轨道右键（名列或轨道行时间区）：全部转发既有 EditorCore 入口
         const Row* row = rowAtY(pos.y());
+        if (row && row->kind == Row::Kind::AudioTrack) {
+            const QString trackId = row->audioTrackId;
+            selectAudioTrack(trackId);
+            QMenu menu(this);
+            QAction* importAction = menu.addAction(QStringLiteral("导入音频到该轨…"));
+            QAction* addExistingAction = menu.addAction(QStringLiteral("从资源库添加音频…"));
+            QAction* removeAction = menu.addAction(QStringLiteral("删除音轨(&D)"));
+            QAction* chosen = menu.exec(event->globalPos());
+            if (chosen == importAction && onImportAudio)
+                onImportAudio(trackId);
+            else if (chosen == addExistingAction && onAddExistingAudio)
+                onAddExistingAudio(trackId);
+            else if (chosen == removeAction && onRemoveAudioTrack)
+                onRemoveAudioTrack(trackId);
+            return;
+        }
+
+        // 轨道右键（名列或轨道行时间区）：全部转发既有 EditorCore 入口
         if (row && row->kind == Row::Kind::Track) {
             const QString objectId = row->objectId;
             QMenu menu(this);
@@ -610,6 +894,10 @@ protected:
         const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
         switch (event->key()) {
         case Qt::Key_Delete:
+            if (m_sel == CanvasSel::AudioClip) {
+                m_core->removeAudioClip(m_selectedAudioTrackId, m_selectedAudioClipId);
+                return;
+            }
             if (m_sel == CanvasSel::Keys && !m_selectedKeys.isEmpty()) {
                 m_core->removeKeyframes(m_selectedKeys); // 批量一条命令，一步撤销
                 return;
@@ -649,7 +937,8 @@ protected:
             }
             break;
         case Qt::Key_V:
-            if (ctrl && m_core->keyframeClipboardHasContent()) {
+            if (ctrl && m_sel != CanvasSel::AudioTrack && m_sel != CanvasSel::AudioClip
+                && m_core->keyframeClipboardHasContent()) {
                 m_core->pasteKeyframesAtCursor(); // 最小 t 对齐游标，保持相对间隔
                 return;
             }
@@ -693,11 +982,12 @@ protected:
             auto* keyEvent = static_cast<QKeyEvent*>(event);
             const bool ctrl = keyEvent->modifiers().testFlag(Qt::ControlModifier);
             const bool own =
-                (keyEvent->key() == Qt::Key_Delete
-                 && (m_sel == CanvasSel::Keys || m_sel == CanvasSel::Label))
-                || (keyEvent->key() == Qt::Key_C && ctrl && m_sel == CanvasSel::Keys)
-                || (keyEvent->key() == Qt::Key_V && ctrl
-                    && m_core->keyframeClipboardHasContent());
+                 (keyEvent->key() == Qt::Key_Delete
+                  && (m_sel == CanvasSel::Keys || m_sel == CanvasSel::Label
+                      || m_sel == CanvasSel::AudioClip))
+                 || (keyEvent->key() == Qt::Key_C && ctrl && m_sel == CanvasSel::Keys)
+                 || (keyEvent->key() == Qt::Key_V && ctrl && m_sel != CanvasSel::AudioTrack
+                     && m_sel != CanvasSel::AudioClip && m_core->keyframeClipboardHasContent());
             if (own) {
                 event->accept();
                 return true;
@@ -708,17 +998,19 @@ protected:
 
 private:
     struct Row {
-        enum class Kind { Ruler, Labels, GroupHeader, Track };
+        enum class Kind { Ruler, Labels, GroupHeader, Track, AudioGroupHeader, AudioTrack };
         Kind kind;
         ObjectType group;   // GroupHeader 有效
         QString objectId;   // Track 有效
         QString title;
         int top;
         int height;
+        QString audioTrackId;
     };
 
     // 画布选择类别：同一时刻只有一类非空（关键帧多选内部共存）
-    enum class CanvasSel { None, Cursor, Keys, Label, Track };
+    enum class CanvasSel { None, Cursor, Keys, Label, Track, AudioTrack, AudioClip };
+    enum class AudioHit { None, Body, Left, Right };
 
     static double snapTime(double t) // 拖动吸附（关键帧/标签，0.1s）
     {
@@ -754,6 +1046,8 @@ private:
         m_selectedKeys.clear();
         m_selectedLabel = -1;
         m_selectedTrackId.clear();
+        m_selectedAudioTrackId.clear();
+        m_selectedAudioClipId.clear();
         updateActiveSegment();
         update();
     }
@@ -764,6 +1058,8 @@ private:
         m_selectedKeys = refs;
         m_selectedLabel = -1;
         m_selectedTrackId.clear();
+        m_selectedAudioTrackId.clear();
+        m_selectedAudioClipId.clear();
         updateActiveSegment();
         update();
     }
@@ -774,6 +1070,8 @@ private:
         m_selectedLabel = index;
         m_selectedKeys.clear();
         m_selectedTrackId.clear();
+        m_selectedAudioTrackId.clear();
+        m_selectedAudioClipId.clear();
         updateActiveSegment();
         update();
     }
@@ -784,8 +1082,39 @@ private:
         m_selectedTrackId = objectId;
         m_selectedKeys.clear();
         m_selectedLabel = -1;
+        m_selectedAudioTrackId.clear();
+        m_selectedAudioClipId.clear();
         m_core->selection()->select(objectId); // 联动对象选中（Hierarchy/Inspector/视口）
         updateActiveSegment();
+        update();
+    }
+
+    void selectAudioTrack(const QString& trackId)
+    {
+        if (!m_core->findAudioTrack(trackId))
+            return;
+        m_sel = CanvasSel::AudioTrack;
+        m_selectedAudioTrackId = trackId;
+        m_selectedAudioClipId.clear();
+        m_selectedTrackId.clear();
+        m_selectedKeys.clear();
+        m_selectedLabel = -1;
+        m_core->selection()->clear();
+        m_core->setActiveResource(QString());
+        updateActiveSegment();
+        update();
+    }
+
+    void selectAudioClip(const QString& trackId, const QString& clipId)
+    {
+        if (!m_core->findAudioClip(trackId, clipId))
+            return;
+        selectAudioTrack(trackId);
+        m_sel = CanvasSel::AudioClip;
+        m_selectedAudioClipId = clipId;
+        if (m_core->findResource(m_core->findAudioClip(trackId, clipId)->resourceId))
+            m_core->audioPlayer()->requestResourceDuration(
+                m_core->findAudioClip(trackId, clipId)->resourceId);
         update();
     }
 
@@ -797,6 +1126,8 @@ private:
         m_selectedKeys.clear();
         m_selectedLabel = -1;
         m_selectedTrackId.clear();
+        m_selectedAudioTrackId.clear();
+        m_selectedAudioClipId.clear();
         if (hadTrack)
             m_core->selection()->clear();
         updateActiveSegment();
@@ -946,6 +1277,35 @@ private:
         m_core->setActiveSegment(deriveActiveSegment());
     }
 
+    bool audioClipAt(const QPoint& pos, QString& clipIdOut, AudioHit& hitOut) const
+    {
+        if (inNameCol(pos.x()))
+            return false;
+        const Row* row = rowAtY(pos.y());
+        if (!row || row->kind != Row::Kind::AudioTrack)
+            return false;
+        const AudioTrackData* track = m_core->findAudioTrack(row->audioTrackId);
+        if (!track)
+            return false;
+        for (const AudioClipData& clip : track->clips) {
+            const double left = timeToX(clip.start);
+            const double right = timeToX(clip.end());
+            if (pos.x() < left || pos.x() > right)
+                continue;
+            clipIdOut = clip.id;
+            if (clip.duration <= kMinAudioClipDuration + TimelinePlayer::kTimeEpsilon)
+                hitOut = AudioHit::Body;
+            else if (qAbs(pos.x() - left) <= kAudioTrimHandlePx)
+                hitOut = AudioHit::Left;
+            else if (qAbs(pos.x() - right) <= kAudioTrimHandlePx)
+                hitOut = AudioHit::Right;
+            else
+                hitOut = AudioHit::Body;
+            return true;
+        }
+        return false;
+    }
+
     // 命中轨道上的关键帧点（容差 7px）
     bool keyframeAt(const QPoint& pos, QString& idOut, double& tOut) const
     {
@@ -990,6 +1350,7 @@ private:
 
     QList<Row> m_rows;
     QSet<QString> m_collapsedGroups; // "actor"/"screen"，随重建保持（成员变量天然保留）
+    QSet<QString> m_missingAudioFiles;
     double m_pxPerSec = 20.0;        // 默认 60s → 1200px，默认宽度内整体可见
 
     // ---- 画布统一选择模型状态（画布局部，与对象 SelectionModel 区分）----
@@ -997,6 +1358,8 @@ private:
     QList<QPair<QString, double>> m_selectedKeys; // (对象 id, 时刻)，Keys
     int m_selectedLabel = -1;                     // 标签下标，Label
     QString m_selectedTrackId;                    // Track（与对象单选联动）
+    QString m_selectedAudioTrackId;
+    QString m_selectedAudioClipId;
 
     // 游标拖动 / 关键帧拖动 / 标签拖动状态
     bool m_scrubbing = false;
@@ -1009,21 +1372,28 @@ private:
     bool m_labelDragging = false;
     int m_labelDragIndex = -1;
     double m_labelGhostT = 0.0;
+    bool m_audioDragArmed = false;
+    bool m_audioDragging = false;
+    AudioHit m_audioDragHit = AudioHit::None;
+    AudioClipData m_audioOriginalClip;
+    AudioClipData m_audioGhostClip;
     QPoint m_pressPos;
 };
 
 // ---- TimelineWidget ----
 
-TimelineWidget::TimelineWidget(EditorCore* editorCore, QWidget* parent)
+TimelineWidget::TimelineWidget(EditorCore* editorCore, SaveGate ensureSaved, QWidget* parent)
     : QWidget(parent)
     , m_editorCore(editorCore)
+    , m_ensureSaved(std::move(ensureSaved))
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
     layout->setSpacing(4);
 
-    // ---- 顶部工具行：打帧 / 播放暂停 / 倍速 / 时刻读数 / 加标签 ----
-    auto* toolbar = new QHBoxLayout(this);
+    auto* toolbar = new QToolBar(this);
+    toolbar->setMovable(false);
+    toolbar->setFloatable(false);
     m_keyframeButton = new QPushButton(QStringLiteral("打帧"), this);
     m_keyframeButton->setObjectName(QStringLiteral("keyframeButton"));
     m_keyframeButton->setToolTip(
@@ -1045,6 +1415,11 @@ TimelineWidget::TimelineWidget(EditorCore* editorCore, QWidget* parent)
     m_addLabelButton = new QPushButton(QStringLiteral("＋标签"), this);
     m_addLabelButton->setObjectName(QStringLiteral("addLabelButton"));
     m_addLabelButton->setToolTip(QStringLiteral("在当前时刻添加场次标签（纯视觉标记）"));
+    m_addAudioTrackButton = new QPushButton(QStringLiteral("＋音轨"), this);
+    m_addAudioTrackButton->setObjectName(QStringLiteral("addAudioTrackButton"));
+    m_importAudioButton = new QPushButton(QStringLiteral("导入音频"), this);
+    m_importAudioButton->setObjectName(QStringLiteral("importAudioButton"));
+    m_importAudioButton->setToolTip(QStringLiteral("从当前游标位置导入完整音频到选中的音轨"));
     toolbar->addWidget(m_keyframeButton);
     toolbar->addWidget(m_playButton);
     auto* speedLabel = new QLabel(QStringLiteral("倍速"), this);
@@ -1052,9 +1427,13 @@ TimelineWidget::TimelineWidget(EditorCore* editorCore, QWidget* parent)
     toolbar->addWidget(speedLabel);
     toolbar->addWidget(m_speedCombo);
     toolbar->addWidget(m_timeReadout);
-    toolbar->addStretch();
+    auto* toolbarSpacer = new QWidget(toolbar);
+    toolbarSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    toolbar->addWidget(toolbarSpacer);
     toolbar->addWidget(m_addLabelButton);
-    layout->addLayout(toolbar);
+    toolbar->addWidget(m_addAudioTrackButton);
+    toolbar->addWidget(m_importAudioButton);
+    layout->addWidget(toolbar);
 
     // ---- 画布（横向滚动区） ----
     auto* scrollArea = new QScrollArea(this);
@@ -1063,6 +1442,26 @@ TimelineWidget::TimelineWidget(EditorCore* editorCore, QWidget* parent)
     scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_canvas = new TimelineCanvas(m_editorCore, scrollArea);
     m_canvas->setObjectName(QStringLiteral("timelineCanvas")); // 供自动化测试定位
+    m_canvas->onImportAudio = [this](const QString& trackId) { importAudioToTrack(trackId); };
+    m_canvas->onAddExistingAudio = [this](const QString& trackId) {
+        addExistingAudioToTrack(trackId);
+    };
+    m_canvas->onRemoveAudioTrack = [this](const QString& trackId) {
+        const AudioTrackData* track = m_editorCore->findAudioTrack(trackId);
+        if (!track)
+            return;
+        if (!track->clips.isEmpty()) {
+            const auto choice = QMessageBox::question(
+                this, QStringLiteral("删除音轨"),
+                QStringLiteral("删除“%1”及其中的全部音频片段？").arg(track->name));
+            if (choice != QMessageBox::Yes)
+                return;
+        }
+        m_editorCore->removeAudioTrack(trackId);
+    };
+    m_canvas->onRebindAudioClip = [this](const QString& trackId, const QString& clipId) {
+        rebindAudioClip(trackId, clipId);
+    };
     scrollArea->setWidget(m_canvas);
     layout->addWidget(scrollArea);
     // 冻结名列按滚动偏移钉住：滚动区用像素 blit 优化，滚动后必须整幅重绘，
@@ -1086,6 +1485,41 @@ TimelineWidget::TimelineWidget(EditorCore* editorCore, QWidget* parent)
     });
     connect(m_addLabelButton, &QPushButton::clicked,
             this, &TimelineWidget::addLabelAtCursor);
+    connect(m_addAudioTrackButton, &QPushButton::clicked,
+            this, &TimelineWidget::addAudioTrack);
+    connect(m_importAudioButton, &QPushButton::clicked,
+            this, &TimelineWidget::importAudioAtCursor);
+
+    TimelineAudioPlayer* audioPlayer = m_editorCore->audioPlayer();
+    connect(audioPlayer, &TimelineAudioPlayer::resourceAvailabilityChanged,
+            m_canvas, &TimelineCanvas::rebuildRows);
+    connect(audioPlayer, &TimelineAudioPlayer::probeFinished, this,
+            [this](const QString& token, qint64 durationMs, const QString& error) {
+                if (!m_fileProbeHandlers.contains(token))
+                    return;
+                auto handler = m_fileProbeHandlers.take(token);
+                handler(durationMs, error);
+            });
+    connect(audioPlayer, &TimelineAudioPlayer::resourceDurationChanged, this,
+            [this](const QString& resourceId, qint64 durationMs) {
+                if (!m_resourceProbeHandlers.contains(resourceId))
+                    return;
+                const auto handlers = m_resourceProbeHandlers.take(resourceId);
+                for (const ResourceProbeHandlers& handler : handlers) {
+                    if (handler.ready)
+                        handler.ready(durationMs);
+                }
+            });
+    connect(audioPlayer, &TimelineAudioPlayer::resourceProbeFailed, this,
+            [this](const QString& resourceId, const QString& error) {
+                if (!m_resourceProbeHandlers.contains(resourceId))
+                    return;
+                const auto handlers = m_resourceProbeHandlers.take(resourceId);
+                for (const ResourceProbeHandlers& handler : handlers) {
+                    if (handler.failed)
+                        handler.failed(error);
+                }
+            });
 
     connect(runtime, &RuntimeData::fileDataChanged,
             m_canvas, &TimelineCanvas::rebuildRows);
@@ -1103,11 +1537,18 @@ TimelineWidget::TimelineWidget(EditorCore* editorCore, QWidget* parent)
             m_canvas->clearKeySelection();
     });
     // 阶段12：新建/打开文件双帧态随文件替换清除（rebuildRows 亦有防御，此为明示路径）
-    connect(runtime, &RuntimeData::fileReplaced, m_canvas,
-            [this] { m_canvas->clearKeySelection(); });
+    connect(runtime, &RuntimeData::fileReplaced, m_canvas, [this] {
+        m_fileProbeHandlers.clear();
+        m_resourceProbeHandlers.clear();
+        m_audioRebindTokens.clear();
+        m_canvas->clearKeySelection();
+        m_canvas->clearAudioSelection();
+    });
     connect(m_editorCore, &EditorCore::activeResourceChanged, m_canvas, [this] {
-        if (!m_editorCore->activeResourceId().isEmpty())
+        if (!m_editorCore->activeResourceId().isEmpty()) {
             m_canvas->clearKeySelection();
+            m_canvas->clearAudioSelection();
+        }
     });
     connect(player, &TimelinePlayer::speedChanged, this, [this](double speed) {
         const int index = m_speedCombo->findData(speed);
@@ -1133,6 +1574,12 @@ QPoint TimelineWidget::canvasPosFor(const QString& objectId, double t) const
     if (y < 0)
         return QPoint(-1, -1);
     return QPoint(int(m_canvas->timeToX(t)), y);
+}
+
+QPoint TimelineWidget::canvasPosForAudioClip(const QString& trackId,
+                                             const QString& clipId) const
+{
+    return m_canvas->audioClipPoint(trackId, clipId);
 }
 
 void TimelineWidget::updateTransport()
@@ -1164,4 +1611,190 @@ void TimelineWidget::addLabelAtCursor()
         ++n;
     }
     m_editorCore->addSceneLabel(m_editorCore->timelinePlayer()->currentTime(), name);
+}
+
+void TimelineWidget::addAudioTrack()
+{
+    const QString trackId = m_editorCore->addAudioTrack();
+    if (!trackId.isEmpty())
+        m_canvas->selectAudioTrackById(trackId);
+}
+
+QString TimelineWidget::targetAudioTrackId()
+{
+    const QString selected = m_canvas->selectedAudioTrackId();
+    if (m_editorCore->findAudioTrack(selected))
+        return selected;
+    const QList<AudioTrackData>& tracks =
+        m_editorCore->runtimeData()->fileData().timeline.audioTracks;
+    if (!tracks.isEmpty())
+        return tracks.first().id;
+    const QString created = m_editorCore->addAudioTrack();
+    if (!created.isEmpty())
+        m_canvas->selectAudioTrackById(created);
+    return created;
+}
+
+void TimelineWidget::importAudioAtCursor()
+{
+    const QString trackId = targetAudioTrackId();
+    if (!trackId.isEmpty())
+        importAudioToTrack(trackId);
+}
+
+void TimelineWidget::importAudioToTrack(const QString& trackId)
+{
+    if (!m_editorCore->findAudioTrack(trackId))
+        return;
+    const double start = m_editorCore->timelinePlayer()->currentTime();
+    if (!m_ensureSaved || !m_ensureSaved())
+        return;
+    const QString archivePath = m_editorCore->runtimeData()->currentFilePath();
+    if (archivePath.isEmpty())
+        return;
+    const QString file = QFileDialog::getOpenFileName(
+        this, QStringLiteral("导入音频"), QString(),
+        QStringLiteral("音频 (*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.wma);;所有文件 (*)"));
+    if (file.isEmpty())
+        return;
+
+    const QFileInfo info(file);
+    QMediaFormat::FileFormat format = QMediaFormat::UnspecifiedFormat;
+    if (!info.exists() || !info.isFile() || !info.isReadable()
+        || !audioFormatForSuffix(info.suffix().toLower(), format)) {
+        QMessageBox::warning(this, QStringLiteral("导入音频"),
+                             QStringLiteral("文件不存在、不可读取或不是支持的音频格式。"));
+        return;
+    }
+    const QList<QMediaFormat::FileFormat> supported =
+        QMediaFormat().supportedFileFormats(QMediaFormat::Decode);
+    if (!supported.isEmpty() && !supported.contains(format)) {
+        QMessageBox::warning(this, QStringLiteral("导入音频"),
+                             QStringLiteral("当前音频后端不支持该格式。"));
+        return;
+    }
+
+    const QString baseName = info.completeBaseName();
+    ResourceData resource;
+    resource.id = m_editorCore->generateResourceId();
+    resource.type = ResourceType::Audio;
+    resource.name = m_editorCore->uniqueResourceName(baseName);
+    resource.originalName = info.fileName();
+    QString error;
+    if (!ResourceFiles::importResourceFile(archivePath, ResourceType::Audio, resource.id,
+                                           file, resource.relativePath, error)) {
+        QMessageBox::warning(this, QStringLiteral("导入音频"), error);
+        return;
+    }
+
+    AudioClipData clip;
+    clip.id = m_editorCore->generateAudioClipId();
+    clip.resourceId = resource.id;
+    clip.start = start;
+    clip.sourceStart = 0.0;
+    const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_fileProbeHandlers.insert(token,
+        [this, trackId, resource, clip, baseName](qint64 durationMs,
+                                                 const QString& probeError) mutable {
+            if (!probeError.isEmpty() || durationMs <= 0) {
+                QMessageBox::warning(this, QStringLiteral("导入音频"),
+                                     probeError.isEmpty() ? QStringLiteral("音频时长无效")
+                                                          : probeError);
+                return;
+            }
+            if (!m_editorCore->findAudioTrack(trackId)) {
+                QMessageBox::warning(this, QStringLiteral("导入音频"),
+                                     QStringLiteral("目标音轨已不存在。"));
+                return;
+            }
+            clip.duration = durationMs / 1000.0;
+            resource.name = m_editorCore->uniqueResourceName(baseName);
+            if (!m_editorCore->importAudioClip(trackId, resource, clip)) {
+                QMessageBox::warning(
+                    this, QStringLiteral("导入音频"),
+                    QStringLiteral("无法放置音频：目标位置与现有片段重叠，或资源无效。"));
+                return;
+            }
+            m_editorCore->audioPlayer()->requestResourceDuration(resource.id);
+            m_canvas->selectAudioClipById(trackId, clip.id);
+        });
+    m_editorCore->audioPlayer()->probeFile(
+        token, ResourceFiles::resolveResourcePath(archivePath, resource.relativePath));
+}
+
+void TimelineWidget::addExistingAudioToTrack(const QString& trackId)
+{
+    QString resourceId;
+    if (chooseAudioResource(this, m_editorCore, QStringLiteral("从资源库添加音频"), resourceId))
+        beginAddExistingAudio(trackId, resourceId);
+}
+
+void TimelineWidget::beginAddExistingAudio(const QString& trackId, const QString& resourceId)
+{
+    if (!m_editorCore->findAudioTrack(trackId) || !m_editorCore->findResource(resourceId)
+        || m_resourceProbeHandlers.contains(resourceId))
+        return;
+    const double start = m_editorCore->timelinePlayer()->currentTime();
+    ResourceProbeHandlers handlers;
+    handlers.ready = [this, trackId, resourceId, start](qint64 durationMs) {
+        AudioClipData clip;
+        clip.id = m_editorCore->generateAudioClipId();
+        clip.resourceId = resourceId;
+        clip.start = start;
+        clip.sourceStart = 0.0;
+        clip.duration = durationMs / 1000.0;
+        if (!m_editorCore->addAudioClip(trackId, clip)) {
+            QMessageBox::warning(
+                this, QStringLiteral("添加音频"),
+                QStringLiteral("无法放置音频：目标位置与现有片段重叠，或资源已失效。"));
+            return;
+        }
+        m_canvas->selectAudioClipById(trackId, clip.id);
+    };
+    handlers.failed = [this](const QString& error) {
+        QMessageBox::warning(this, QStringLiteral("添加音频"), error);
+    };
+    m_resourceProbeHandlers[resourceId].insert(
+        QUuid::createUuid().toString(QUuid::WithoutBraces), handlers);
+    m_editorCore->audioPlayer()->requestResourceDuration(resourceId);
+}
+
+void TimelineWidget::rebindAudioClip(const QString& trackId, const QString& clipId)
+{
+    if (!m_editorCore->findAudioClip(trackId, clipId))
+        return;
+    QString resourceId;
+    if (!chooseAudioResource(this, m_editorCore, QStringLiteral("重新引用音频"), resourceId))
+        return;
+    const AudioClipData* clip = m_editorCore->findAudioClip(trackId, clipId);
+    if (!clip || clip->resourceId == resourceId)
+        return;
+    const AudioClipData original = *clip;
+    const QString operationKey = trackId + QLatin1Char('\n') + clipId;
+    const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_audioRebindTokens.insert(operationKey, token);
+    ResourceProbeHandlers handlers;
+    handlers.ready = [this, trackId, clipId, resourceId, operationKey, token, original](qint64) {
+        if (m_audioRebindTokens.value(operationKey) != token)
+            return;
+        m_audioRebindTokens.remove(operationKey);
+        const AudioClipData* current = m_editorCore->findAudioClip(trackId, clipId);
+        if (!current || *current != original)
+            return;
+        if (!m_editorCore->rebindAudioClip(trackId, clipId, resourceId)) {
+            QMessageBox::warning(
+                this, QStringLiteral("重新引用音频"),
+                QStringLiteral("新音频时长不足以保留当前裁剪区间，或片段已失效。"));
+            return;
+        }
+        m_canvas->selectAudioClipById(trackId, clipId);
+    };
+    handlers.failed = [this, operationKey, token](const QString& error) {
+        if (m_audioRebindTokens.value(operationKey) != token)
+            return;
+        m_audioRebindTokens.remove(operationKey);
+        QMessageBox::warning(this, QStringLiteral("重新引用音频"), error);
+    };
+    m_resourceProbeHandlers[resourceId].insert(token, handlers);
+    m_editorCore->audioPlayer()->requestResourceDuration(resourceId);
 }

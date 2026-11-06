@@ -35,6 +35,8 @@ qt_add_executable(StageRehearsal
     src/business/SelectionModel.cpp
     src/business/TimelinePlayer.h
     src/business/TimelinePlayer.cpp
+    src/business/TimelineAudioPlayer.h
+    src/business/TimelineAudioPlayer.cpp
     src/business/KeyframeCommands.h
     src/business/KeyframeCommands.cpp
     src/business/PathGeometry.h
@@ -42,6 +44,8 @@ qt_add_executable(StageRehearsal
     src/business/PathCommands.cpp
     src/business/ResourceCommands.h
     src/business/ResourceCommands.cpp
+    src/business/AudioCommands.h
+    src/business/AudioCommands.cpp
     src/business/ResourcePreviewPlayer.h
     src/business/ResourcePreviewPlayer.cpp
     src/render/MainWindow.h
@@ -107,9 +111,13 @@ add_executable(DataLayerSelfTest
     src/business/EditorCore.cpp
     src/business/SelectionModel.cpp
     src/business/TimelinePlayer.cpp
+    src/business/TimelineAudioPlayer.h
+    src/business/TimelineAudioPlayer.cpp
     src/business/KeyframeCommands.cpp
     src/business/PathCommands.cpp
     src/business/ResourceCommands.cpp
+    src/business/AudioCommands.h
+    src/business/AudioCommands.cpp
     src/business/ResourcePreviewPlayer.cpp
 )
 
@@ -130,9 +138,13 @@ add_executable(InteractionSelfTest
     src/business/EditorCore.cpp
     src/business/SelectionModel.cpp
     src/business/TimelinePlayer.cpp
+    src/business/TimelineAudioPlayer.h
+    src/business/TimelineAudioPlayer.cpp
     src/business/KeyframeCommands.cpp
     src/business/PathCommands.cpp
     src/business/ResourceCommands.cpp
+    src/business/AudioCommands.h
+    src/business/AudioCommands.cpp
     src/business/ResourcePreviewPlayer.cpp
     src/render/MainWindow.cpp
     src/render/StageScene.cpp

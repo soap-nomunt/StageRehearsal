@@ -8,6 +8,7 @@
 #include <QSaveFile>
 #include <QSet>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -121,6 +122,29 @@ QJsonObject resourceToJson(const ResourceData& r)
     obj[QStringLiteral("name")] = r.name;
     obj[QStringLiteral("originalName")] = r.originalName;
     obj[QStringLiteral("relativePath")] = r.relativePath;
+    return obj;
+}
+
+QJsonObject audioClipToJson(const AudioClipData& clip)
+{
+    QJsonObject obj;
+    obj[QStringLiteral("id")] = clip.id;
+    obj[QStringLiteral("resource")] = clip.resourceId;
+    obj[QStringLiteral("start")] = clip.start;
+    obj[QStringLiteral("sourceStart")] = clip.sourceStart;
+    obj[QStringLiteral("duration")] = clip.duration;
+    return obj;
+}
+
+QJsonObject audioTrackToJson(const AudioTrackData& track)
+{
+    QJsonObject obj;
+    obj[QStringLiteral("id")] = track.id;
+    obj[QStringLiteral("name")] = track.name;
+    QJsonArray clips;
+    for (const AudioClipData& clip : track.clips)
+        clips.append(audioClipToJson(clip));
+    obj[QStringLiteral("clips")] = clips;
     return obj;
 }
 
@@ -265,28 +289,95 @@ bool parseObject(const QJsonValue& value, ObjectData& out, QString& error)
     return true;
 }
 
+bool parseAudioClip(const QJsonValue& value, AudioClipData& out)
+{
+    if (!value.isObject())
+        return false;
+    const QJsonObject obj = value.toObject();
+    if (!readString(obj, QStringLiteral("id"), out.id)
+        || !readString(obj, QStringLiteral("resource"), out.resourceId)
+        || !readDouble(obj, QStringLiteral("start"), out.start)
+        || !readDouble(obj, QStringLiteral("sourceStart"), out.sourceStart)
+        || !readDouble(obj, QStringLiteral("duration"), out.duration))
+        return false;
+    return !out.id.isEmpty() && !out.resourceId.isEmpty()
+        && std::isfinite(out.start) && std::isfinite(out.sourceStart)
+        && std::isfinite(out.duration) && out.start >= 0.0 && out.sourceStart >= 0.0
+        && out.duration > 0.0;
+}
+
+bool parseAudioTrack(const QJsonValue& value, AudioTrackData& out,
+                     QSet<QString>& clipIds)
+{
+    if (!value.isObject())
+        return false;
+    const QJsonObject obj = value.toObject();
+    if (!readString(obj, QStringLiteral("id"), out.id)
+        || !readString(obj, QStringLiteral("name"), out.name))
+        return false;
+    out.name = out.name.trimmed();
+    if (out.id.isEmpty() || out.name.isEmpty())
+        return false;
+    const QJsonValue clipsValue = obj.value(QStringLiteral("clips"));
+    if (!clipsValue.isArray())
+        return false;
+    for (const QJsonValue& clipValue : clipsValue.toArray()) {
+        AudioClipData clip;
+        if (!parseAudioClip(clipValue, clip) || clipIds.contains(clip.id))
+            return false;
+        for (const AudioClipData& existing : out.clips) {
+            if (clip.start < existing.end() - 1e-6
+                && existing.start < clip.end() - 1e-6)
+                return false;
+        }
+        clipIds.insert(clip.id);
+        out.clips.append(clip);
+    }
+    std::stable_sort(out.clips.begin(), out.clips.end(),
+                     [](const AudioClipData& a, const AudioClipData& b) {
+                         return a.start < b.start;
+                     });
+    return true;
+}
+
 bool parseTimeline(const QJsonValue& value, TimelineData& out)
 {
     if (!value.isObject())
         return false;
     const QJsonObject obj = value.toObject();
-    if (!readDouble(obj, QStringLiteral("duration"), out.duration))
+    if (!readDouble(obj, QStringLiteral("duration"), out.duration)
+        || !std::isfinite(out.duration) || out.duration < 0.0)
         return false;
 
     const QJsonValue labelsValue = obj.value(QStringLiteral("labels"));
-    if (labelsValue.isUndefined())
+    if (!labelsValue.isUndefined()) {
+        if (!labelsValue.isArray())
+            return false;
+        for (const QJsonValue& labelValue : labelsValue.toArray()) {
+            if (!labelValue.isObject())
+                return false;
+            const QJsonObject labelObj = labelValue.toObject();
+            SceneLabel label;
+            if (!readDouble(labelObj, QStringLiteral("t"), label.t)
+                || !readString(labelObj, QStringLiteral("name"), label.name))
+                return false;
+            out.labels.append(label);
+        }
+    }
+
+    const QJsonValue tracksValue = obj.value(QStringLiteral("audioTracks"));
+    if (tracksValue.isUndefined())
         return true;
-    if (!labelsValue.isArray())
+    if (!tracksValue.isArray())
         return false;
-    for (const QJsonValue& labelValue : labelsValue.toArray()) {
-        if (!labelValue.isObject())
+    QSet<QString> trackIds;
+    QSet<QString> clipIds;
+    for (const QJsonValue& trackValue : tracksValue.toArray()) {
+        AudioTrackData track;
+        if (!parseAudioTrack(trackValue, track, clipIds) || trackIds.contains(track.id))
             return false;
-        const QJsonObject labelObj = labelValue.toObject();
-        SceneLabel label;
-        if (!readDouble(labelObj, QStringLiteral("t"), label.t)
-            || !readString(labelObj, QStringLiteral("name"), label.name))
-            return false;
-        out.labels.append(label);
+        trackIds.insert(track.id);
+        out.audioTracks.append(track);
     }
     return true;
 }
@@ -504,6 +595,10 @@ QJsonObject JsonStore::toJson(const FileData& data)
         labels.append(labelObj);
     }
     timeline[QStringLiteral("labels")] = labels;
+    QJsonArray audioTracks;
+    for (const AudioTrackData& track : data.timeline.audioTracks)
+        audioTracks.append(audioTrackToJson(track));
+    timeline[QStringLiteral("audioTracks")] = audioTracks;
     root[QStringLiteral("timeline")] = timeline;
 
     return root;
@@ -606,6 +701,14 @@ LoadResult JsonStore::fromJson(const QJsonObject& root)
         return invalid(QStringLiteral("缺少 timeline 节点或类型不符"));
     if (!parseTimeline(timelineValue, data.timeline))
         return invalid(QStringLiteral("timeline 节点结构非法"));
+    for (const AudioTrackData& track : data.timeline.audioTracks) {
+        for (const AudioClipData& clip : track.clips) {
+            for (const ResourceData& resource : data.resources) {
+                if (resource.id == clip.resourceId && resource.type != ResourceType::Audio)
+                    return invalid(QStringLiteral("音频片段 %1 引用了非音频资源").arg(clip.id));
+            }
+        }
+    }
 
     return { LoadError::None, QString(), data };
 }

@@ -14,6 +14,7 @@
 #include "Commands.h"
 #include "KeyframeCommands.h" // ObjectKeyframe（关键帧剪贴板条目）
 #include "ResourcePreviewPlayer.h"
+#include "TimelineAudioPlayer.h"
 #include "SelectionModel.h"
 #include "TimelinePlayer.h"
 #include "UndoStack.h"
@@ -69,6 +70,7 @@ public:
     SelectionModel* selection() { return &m_selection; }
     TimelinePlayer* timelinePlayer() { return &m_timelinePlayer; }
     ResourcePreviewPlayer* previewPlayer() { return &m_previewPlayer; }
+    TimelineAudioPlayer* audioPlayer() { return &m_audioPlayer; }
 
     // 打帧询问回调：渲染层弹窗实现（含"不再提示"勾选），返回 true=打帧。
     // 业务层只在确实需要询问时调用（未抑制且 T 处无关键帧）。
@@ -199,6 +201,20 @@ public:
     bool removeResource(const QString& id);                 // 只删清单，不删磁盘文件
     bool renameResource(const QString& id, const QString& name); // 空名/重名拒绝
 
+    const AudioTrackData* findAudioTrack(const QString& trackId) const;
+    const AudioClipData* findAudioClip(const QString& trackId, const QString& clipId) const;
+    QString generateAudioClipId() const;
+    QString addAudioTrack();
+    bool removeAudioTrack(const QString& trackId);
+    bool addAudioClip(const QString& trackId, const AudioClipData& clip);
+    bool importAudioClip(const QString& trackId, const ResourceData& resource,
+                         const AudioClipData& clip);
+    bool trimAudioClip(const QString& trackId, const QString& clipId, double newStart,
+                       double newSourceStart, double newDuration);
+    bool removeAudioClip(const QString& trackId, const QString& clipId);
+    bool rebindAudioClip(const QString& trackId, const QString& clipId,
+                         const QString& resourceId);
+
     QString activeResourceId() const { return m_activeResourceId; }
     // 选中资源：清空对象选择、双帧段与路径选择；传空串清除资源选中态。
     // 对象/路径选中、资源被删除、新建/打开项目时资源选中态自动清除。
@@ -234,9 +250,12 @@ private:
     void pruneSelection();                                           // 剔除已不存在的选中 id
     void pruneActivePath(); // 剔除失效的选中路径（段/路径点不存在即清除，fileDataChanged）
     void pruneActiveResource(); // 剔除已删除资源的选中态（fileDataChanged）
+    bool addAudioClipImpl(const QString& trackId, const AudioClipData& clip,
+                          const std::optional<ResourceData>& importedResource);
 
     RuntimeData* m_runtimeData = nullptr; // 不拥有
     TimelinePlayer m_timelinePlayer;      // 游标/插值/播放（运行时状态，不入存档）
+    TimelineAudioPlayer m_audioPlayer;   // 时间轴多轨音频（运行时状态，不入存档）
     ResourcePreviewPlayer m_previewPlayer; // 音频试听（运行时状态，不入存档）
     SelectionModel m_selection;
     QList<ObjectData> m_clipboard;

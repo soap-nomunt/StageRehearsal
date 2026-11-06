@@ -12,7 +12,7 @@
 
 #include <optional>
 
-inline constexpr int kFileDataVersion = 6; // v6（阶段14）：FileData 新增资源库（resources）；v1~v5 缺 resources 节点宽容迁移为空列表
+inline constexpr int kFileDataVersion = 7; // v7：时间轴新增多轨音频；v1~v6 缺 audioTracks 节点迁移为空列表
 
 enum class ObjectType {
     Actor,  // 演员
@@ -219,14 +219,45 @@ inline bool operator==(const SceneLabel& a, const SceneLabel& b)
 }
 inline bool operator!=(const SceneLabel& a, const SceneLabel& b) { return !(a == b); }
 
+struct AudioClipData {
+    QString id;
+    QString resourceId;
+    double start = 0.0;
+    double sourceStart = 0.0;
+    double duration = 0.0;
+
+    double end() const { return start + duration; }
+};
+
+inline bool operator==(const AudioClipData& a, const AudioClipData& b)
+{
+    return a.id == b.id && a.resourceId == b.resourceId && a.start == b.start
+        && a.sourceStart == b.sourceStart && a.duration == b.duration;
+}
+inline bool operator!=(const AudioClipData& a, const AudioClipData& b) { return !(a == b); }
+
+struct AudioTrackData {
+    QString id;
+    QString name;
+    QList<AudioClipData> clips;
+};
+
+inline bool operator==(const AudioTrackData& a, const AudioTrackData& b)
+{
+    return a.id == b.id && a.name == b.name && a.clips == b.clips;
+}
+inline bool operator!=(const AudioTrackData& a, const AudioTrackData& b) { return !(a == b); }
+
 struct TimelineData {
     double duration = 60.0;       // 秒
     QList<SceneLabel> labels;
+    QList<AudioTrackData> audioTracks;
 };
 
 inline bool operator==(const TimelineData& a, const TimelineData& b)
 {
-    return a.duration == b.duration && a.labels == b.labels;
+    return a.duration == b.duration && a.labels == b.labels
+        && a.audioTracks == b.audioTracks;
 }
 inline bool operator!=(const TimelineData& a, const TimelineData& b) { return !(a == b); }
 
@@ -278,7 +309,7 @@ struct FileData {
     TimelineData timeline;
 
     // 新建文件默认值：舞台 1200×800cm、centerOffset=0、时间轴 60s、空对象、空准备区、
-    // 空路径、空资源库、空场次标签
+    // 空路径、空资源库、空场次标签、空音频轨
     static FileData createDefault() { return FileData{}; }
 };
 

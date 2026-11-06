@@ -109,15 +109,13 @@ double TimelinePlayer::duration() const
 void TimelinePlayer::seekTo(double t)
 {
     const double clamped = qBound(0.0, t, duration());
-    if (clamped == m_currentTime)
-        return;
+    const bool changed = clamped != m_currentTime;
     m_currentTime = clamped;
-    emit currentTimeChanged(m_currentTime);
-    if (m_playing && m_currentTime >= duration()) {
-        // 到末尾自动停止：游标停在末帧，便于看清终态（不循环——排练回放
-        // 需要明确的结束点，循环易与起点混淆）
+    if (changed)
+        emit currentTimeChanged(m_currentTime);
+    emit seeked(m_currentTime);
+    if (m_playing && m_currentTime >= duration())
         pause();
-    }
 }
 
 void TimelinePlayer::play()
@@ -128,6 +126,7 @@ void TimelinePlayer::play()
         // 停在末尾时再次播放：从头开始
         m_currentTime = 0.0;
         emit currentTimeChanged(m_currentTime);
+        emit seeked(m_currentTime);
     }
     m_elapsed.start();
     m_timer.start();
@@ -165,18 +164,28 @@ void TimelinePlayer::onTick()
 {
     // 真实流逝时间 × 倍速推进：tick 抖动不累积误差
     const double advance = m_elapsed.restart() / 1000.0 * m_speed;
-    seekTo(m_currentTime + advance); // seekTo 内部负责钳制、到末尾暂停与信号
+    advanceTo(m_currentTime + advance);
+}
+
+void TimelinePlayer::advanceTo(double t)
+{
+    m_currentTime = qBound(0.0, t, duration());
+    emit currentTimeChanged(m_currentTime);
+    if (m_playing && m_currentTime >= duration())
+        pause();
 }
 
 void TimelinePlayer::onFileDataChanged()
 {
     // 时长可能因撤销"自动延长"命令而回退：钳制游标
     const double clamped = qBound(0.0, m_currentTime, duration());
-    if (clamped != m_currentTime)
-        m_currentTime = clamped;
+    const bool changed = clamped != m_currentTime;
+    m_currentTime = clamped;
     // 关键帧数据可能已变（撤销/重做）：即使游标数值不变也发信号，
     // 让视口/Inspector 立即按当前时刻重算显示值
     emit currentTimeChanged(m_currentTime);
+    if (changed)
+        emit seeked(m_currentTime);
 }
 
 void TimelinePlayer::onFileReplaced()
@@ -184,6 +193,7 @@ void TimelinePlayer::onFileReplaced()
     pause();
     m_currentTime = 0.0;
     emit currentTimeChanged(m_currentTime);
+    emit seeked(m_currentTime);
 }
 
 void TimelinePlayer::setPlaying(bool playing)

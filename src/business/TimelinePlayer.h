@@ -50,11 +50,13 @@ public:
 
 signals:
     void currentTimeChanged(double t); // 游标移动、播放 tick、fileDataChanged 重算后发出
+    void seeked(double t);            // 显式定位、末尾重播、文件替换或数据钳制后发出
     void playingChanged(bool playing);
     void speedChanged(double speed);
 
 private:
     void onTick();
+    void advanceTo(double t);
     void onFileDataChanged(); // 钳制游标并重算当前时刻（撤销/重做立即刷新显示）
     void onFileReplaced();    // 新建/打开：停止播放、游标归零
     void setPlaying(bool playing);

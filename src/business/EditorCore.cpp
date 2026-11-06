@@ -1,5 +1,6 @@
 #include "EditorCore.h"
 
+#include "AudioCommands.h"
 #include "KeyframeCommands.h"
 #include "PathCommands.h"
 #include "PathGeometry.h"
@@ -10,6 +11,8 @@
 
 #include <QHash>
 #include <QUuid>
+
+#include <cmath>
 
 namespace {
 
@@ -24,12 +27,33 @@ QString idPrefixFor(ObjectType type)
     return QStringLiteral("actor");
 }
 
+bool validAudioClipTimes(const AudioClipData& clip)
+{
+    return std::isfinite(clip.start) && std::isfinite(clip.sourceStart)
+        && std::isfinite(clip.duration) && clip.start >= 0.0 && clip.sourceStart >= 0.0
+        && clip.duration > 0.0;
+}
+
+bool audioClipOverlaps(const AudioTrackData& track, const AudioClipData& clip,
+                       const QString& ignoreId = QString())
+{
+    for (const AudioClipData& existing : track.clips) {
+        if (existing.id == ignoreId)
+            continue;
+        if (clip.start < existing.end() - TimelinePlayer::kTimeEpsilon
+            && existing.start < clip.end() - TimelinePlayer::kTimeEpsilon)
+            return true;
+    }
+    return false;
+}
+
 } // namespace
 
 EditorCore::EditorCore(RuntimeData* runtimeData, QObject* parent)
     : QObject(parent)
     , m_runtimeData(runtimeData)
     , m_timelinePlayer(runtimeData)
+    , m_audioPlayer(runtimeData, &m_timelinePlayer)
     , m_previewPlayer(runtimeData)
 {
     // 数据替换后剔除已不存在对象的选中态（删除/撤销/打开新文件等）
@@ -760,6 +784,175 @@ bool EditorCore::renameResource(const QString& id, const QString& name)
     if (isResourceNameTaken(trimmed, id))
         return false;
     return executeCommand(std::make_unique<RenameResourceCommand>(id, trimmed));
+}
+
+const AudioTrackData* EditorCore::findAudioTrack(const QString& trackId) const
+{
+    for (const AudioTrackData& track : m_runtimeData->fileData().timeline.audioTracks) {
+        if (track.id == trackId)
+            return &track;
+    }
+    return nullptr;
+}
+
+const AudioClipData* EditorCore::findAudioClip(const QString& trackId,
+                                               const QString& clipId) const
+{
+    const AudioTrackData* track = findAudioTrack(trackId);
+    if (!track)
+        return nullptr;
+    for (const AudioClipData& clip : track->clips) {
+        if (clip.id == clipId)
+            return &clip;
+    }
+    return nullptr;
+}
+
+QString EditorCore::generateAudioClipId() const
+{
+    QSet<QString> taken;
+    for (const AudioTrackData& track : m_runtimeData->fileData().timeline.audioTracks) {
+        for (const AudioClipData& clip : track.clips)
+            taken.insert(clip.id);
+    }
+    QString id;
+    do {
+        id = QStringLiteral("audio-clip-")
+            + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    } while (taken.contains(id));
+    return id;
+}
+
+QString EditorCore::addAudioTrack()
+{
+    QSet<QString> ids;
+    QSet<QString> names;
+    for (const AudioTrackData& track : m_runtimeData->fileData().timeline.audioTracks) {
+        ids.insert(track.id);
+        names.insert(track.name);
+    }
+    AudioTrackData track;
+    do {
+        track.id = QStringLiteral("audio-track-")
+            + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    } while (ids.contains(track.id));
+    for (int n = 1;; ++n) {
+        const QString candidate = QStringLiteral("音频 %1").arg(n);
+        if (!names.contains(candidate)) {
+            track.name = candidate;
+            break;
+        }
+    }
+    if (!executeCommand(std::make_unique<AddAudioTrackCommand>(track)))
+        return QString();
+    return track.id;
+}
+
+bool EditorCore::removeAudioTrack(const QString& trackId)
+{
+    if (!findAudioTrack(trackId))
+        return false;
+    return executeCommand(std::make_unique<RemoveAudioTrackCommand>(trackId));
+}
+
+bool EditorCore::addAudioClip(const QString& trackId, const AudioClipData& clip)
+{
+    return addAudioClipImpl(trackId, clip, std::nullopt);
+}
+
+bool EditorCore::importAudioClip(const QString& trackId, const ResourceData& resource,
+                                 const AudioClipData& clip)
+{
+    return addAudioClipImpl(trackId, clip, resource);
+}
+
+bool EditorCore::addAudioClipImpl(const QString& trackId, const AudioClipData& clip,
+                                  const std::optional<ResourceData>& importedResource)
+{
+    const AudioTrackData* track = findAudioTrack(trackId);
+    if (!track || clip.id.isEmpty() || clip.resourceId.isEmpty()
+        || !validAudioClipTimes(clip) || audioClipOverlaps(*track, clip))
+        return false;
+    for (const AudioTrackData& candidate : m_runtimeData->fileData().timeline.audioTracks) {
+        for (const AudioClipData& existing : candidate.clips) {
+            if (existing.id == clip.id)
+                return false;
+        }
+    }
+
+    ResourceData cleaned;
+    const ResourceData* resource = nullptr;
+    if (importedResource) {
+        cleaned = *importedResource;
+        cleaned.name = cleaned.name.trimmed();
+        if (cleaned.type != ResourceType::Audio || cleaned.id != clip.resourceId
+            || cleaned.id.isEmpty() || cleaned.name.isEmpty()
+            || cleaned.originalName.trimmed().isEmpty()
+            || cleaned.originalName.contains(QLatin1Char('/'))
+            || cleaned.originalName.contains(QLatin1Char('\\'))
+            || !ResourceFiles::isSafeRelativePath(cleaned.relativePath)
+            || findResource(cleaned.id) || isResourceNameTaken(cleaned.name))
+            return false;
+        resource = &cleaned;
+    } else {
+        resource = findResource(clip.resourceId);
+    }
+    if (!resource || resource->type != ResourceType::Audio)
+        return false;
+    const qint64 mediaMs = m_audioPlayer.resourceDuration(resource->id);
+    if (mediaMs > 0
+        && clip.sourceStart + clip.duration > mediaMs / 1000.0 + 0.001)
+        return false;
+    return executeCommand(std::make_unique<AddAudioClipCommand>(
+        trackId, clip, importedResource ? std::optional<ResourceData>(cleaned) : std::nullopt));
+}
+
+bool EditorCore::trimAudioClip(const QString& trackId, const QString& clipId, double newStart,
+                               double newSourceStart, double newDuration)
+{
+    const AudioTrackData* track = findAudioTrack(trackId);
+    const AudioClipData* current = findAudioClip(trackId, clipId);
+    if (!track || !current)
+        return false;
+    AudioClipData updated = *current;
+    updated.start = newStart;
+    updated.sourceStart = newSourceStart;
+    updated.duration = newDuration;
+    if (!validAudioClipTimes(updated) || audioClipOverlaps(*track, updated, clipId))
+        return false;
+    const qint64 mediaMs = m_audioPlayer.resourceDuration(updated.resourceId);
+    const double sourceEnd = updated.sourceStart + updated.duration;
+    if (mediaMs > 0) {
+        if (sourceEnd > mediaMs / 1000.0 + 0.001)
+            return false;
+    } else if (sourceEnd > current->sourceStart + current->duration
+                         + TimelinePlayer::kTimeEpsilon) {
+        return false;
+    }
+    return executeCommand(std::make_unique<UpdateAudioClipCommand>(trackId, updated));
+}
+
+bool EditorCore::removeAudioClip(const QString& trackId, const QString& clipId)
+{
+    if (!findAudioClip(trackId, clipId))
+        return false;
+    return executeCommand(std::make_unique<RemoveAudioClipCommand>(trackId, clipId));
+}
+
+bool EditorCore::rebindAudioClip(const QString& trackId, const QString& clipId,
+                                 const QString& resourceId)
+{
+    const AudioClipData* current = findAudioClip(trackId, clipId);
+    const ResourceData* resource = findResource(resourceId);
+    if (!current || !resource || resource->type != ResourceType::Audio)
+        return false;
+    const qint64 mediaMs = m_audioPlayer.resourceDuration(resourceId);
+    if (mediaMs <= 0
+        || current->sourceStart + current->duration > mediaMs / 1000.0 + 0.001)
+        return false;
+    AudioClipData updated = *current;
+    updated.resourceId = resourceId;
+    return executeCommand(std::make_unique<UpdateAudioClipCommand>(trackId, updated));
 }
 
 void EditorCore::setActiveResource(const QString& id)
