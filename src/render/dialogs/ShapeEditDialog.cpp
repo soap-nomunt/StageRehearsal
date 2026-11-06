@@ -35,8 +35,7 @@ QPointF snappedToGrid(const QPointF& posCm)
 
 } // namespace
 
-// ---- ShapeCanvas：形状编辑画布（哑控件：数据进 setContent、信号出）----
-// 本地持有编辑中的 PropShape；渲染与 PropItem 同一采样实现（PathGeometry）。
+// ShapeCanvas：只编辑本地 PropShape，与舞台/道具渲染共用 PathGeometry 采样。
 class ShapeCanvas : public QWidget {
     Q_OBJECT
 public:
@@ -114,7 +113,6 @@ private:
     QPointF m_origin;        // 局部原点在画布上的像素位置（适配结果）
     QPointF m_panOffset;     // 右键平移像素偏移（叠加在适配之上）
 
-    // 右键平移（同准备区画布/主视口语义）
     bool m_panning = false;
     bool m_panMoved = false;
     QPoint m_panPressPos;
@@ -215,18 +213,7 @@ QPointF ShapeCanvas::canvasFromScene(const QPointF& scenePos) const
 
 QList<QPointF> ShapeCanvas::sampledOutline() const
 {
-    QList<QPointF> outline;
-    const int count = m_shape.vertices.size();
-    for (int i = 0; i < count; ++i) {
-        const PathPoint& a = m_shape.vertices.at(i);
-        const PathPoint& b = m_shape.vertices.at((i + 1) % count);
-        const double angle = i < m_shape.edgeAngles.size() ? m_shape.edgeAngles.at(i) : 0.0;
-        const QList<QPointF> leg =
-            PathGeometry::sampleLeg(QPointF(a.x, a.y), QPointF(b.x, b.y), angle);
-        for (int j = (outline.isEmpty() ? 0 : 1); j < leg.size(); ++j)
-            outline.append(leg.at(j));
-    }
-    return outline;
+    return PathGeometry::sampleShapeOutline(m_shape);
 }
 
 int ShapeCanvas::vertexAt(const QPoint& canvasPos) const
@@ -374,7 +361,7 @@ void ShapeCanvas::mousePressEvent(QMouseEvent* event)
         return;
     }
     if (event->button() == Qt::RightButton) {
-        // 右键平移（同准备区画布/主视口）：任意位置按下即手势，越阈值才移动
+        // 右键在任意位置按下进入平移，越过拖拽阈值才移动。
         m_panning = true;
         m_panMoved = false;
         m_panPressPos = event->pos();
@@ -474,7 +461,7 @@ void ShapeCanvas::mouseReleaseEvent(QMouseEvent* event)
 void ShapeCanvas::contextMenuEvent(QContextMenuEvent* event)
 {
     if (m_panMoved) {
-        // 右键平移后松开的这次：吞掉不弹菜单（同主视口）
+        // 平移后的 contextMenuEvent 不弹菜单。
         m_panMoved = false;
         event->accept();
         return;
@@ -548,8 +535,10 @@ void ShapeCanvas::keyPressEvent(QKeyEvent* event)
 
 // ---- ShapeEditDialog ----
 
-ShapeEditDialog::ShapeEditDialog(const PropShape& initial, QWidget* parent)
+ShapeEditDialog::ShapeEditDialog(const PropShape& initial, QWidget* parent,
+                                 const QSizeF& templateSize)
     : QDialog(parent)
+    , m_templateSize(qMax(2.0, templateSize.width()), qMax(2.0, templateSize.height()))
 {
     setWindowTitle(QStringLiteral("编辑形状"));
     setModal(true);
@@ -559,7 +548,7 @@ ShapeEditDialog::ShapeEditDialog(const PropShape& initial, QWidget* parent)
     layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(6);
 
-    // 基础形状生成行：固定比例模板，生成后即按多边形编辑（本地状态，可继续改）
+    // 模板按 templateSize 生成，填入画布本地副本后可继续编辑。
     auto* templateRow = new QHBoxLayout;
     templateRow->addWidget(new QLabel(QStringLiteral("基础形状："), this));
     const auto addTemplate = [this, templateRow](const QString& text,
@@ -574,19 +563,20 @@ ShapeEditDialog::ShapeEditDialog(const PropShape& initial, QWidget* parent)
         });
         templateRow->addWidget(button);
     };
+    const double w = m_templateSize.width();
+    const double h = m_templateSize.height();
+    const double radius = qMin(w, h) / 2.0;
     addTemplate(QStringLiteral("矩形"), QStringLiteral("templateRectButton"),
-                defaultPropShape());
-    // 圆形 = 2 顶点 + 两条 180° 弧边（逆时针：右极点→左极点走上半圆）
+                rectangleShape(w, h));
     addTemplate(QStringLiteral("圆形"), QStringLiteral("templateCircleButton"),
-                PropShape { { { 50.0, 0.0 }, { -50.0, 0.0 } }, { -180.0, -180.0 } });
-    // 梯形：上底 60 下底 100 高 80（逆时针）
+                PropShape { { { radius, 0.0 }, { -radius, 0.0 } }, { -180.0, -180.0 } });
     addTemplate(QStringLiteral("梯形"), QStringLiteral("templateTrapezoidButton"),
-                PropShape { { { -30.0, -40.0 }, { -50.0, 40.0 }, { 50.0, 40.0 },
-                              { 30.0, -40.0 } },
+                PropShape { { { -w * 0.3, -h * 0.4 }, { -w / 2.0, h * 0.4 },
+                              { w / 2.0, h * 0.4 }, { w * 0.3, -h * 0.4 } },
                             { 0.0, 0.0, 0.0, 0.0 } });
-    // 三角形（逆时针）
     addTemplate(QStringLiteral("三角形"), QStringLiteral("templateTriangleButton"),
-                PropShape { { { -50.0, 40.0 }, { 50.0, 40.0 }, { 0.0, -60.0 } },
+                PropShape { { { -w / 2.0, h * 0.4 }, { w / 2.0, h * 0.4 },
+                              { 0.0, -h * 0.6 } },
                             { 0.0, 0.0, 0.0 } });
     templateRow->addStretch();
     layout->addLayout(templateRow);

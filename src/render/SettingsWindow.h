@@ -1,36 +1,15 @@
 #pragma once
 
-// 统一设置窗口（阶段7，VSCode 设置页风格）：合并原"舞台设置"与"偏好设置"两个模态
-// 对话框为非模态单例窗口——顶部搜索框（按关键词在全部分类的设置行中过滤）、
-// 左侧分类导航（舞台/画布/时间轴）、右侧设置列表（每行 = 加粗标题 + 灰色描述
-// 小字 + 控件）。无 OK/Cancel：所有改动即时生效；窗口经标题栏关闭按钮/Esc 关闭
-// （QDialog 非模态下 reject 即隐藏——只隐藏不销毁，下次打开复用同一实例状态）。
+// 非模态单例设置窗口：顶部搜索、左侧分类导航、右侧 QStackedWidget 设置页。
+// 无 OK/Cancel，改动即时生效；关闭只隐藏并保留实例。搜索命中行重挂到专用结果页，
+// 控件始终只有一份；清空后按创建顺序挂回原页并恢复导航选中的分类。
 //
-// 右侧分页选型：QStackedWidget 分页（而非分组滚动）。设置项共 7 行，"点击分类
-// 切换显示该分类设置行"用分页是明确可测的状态（currentWidget），无需滚动定位
-// 逻辑；搜索时右侧切到专用"搜索结果"页，命中行重挂进该页（控件全局只存在一份，
-// 重挂而非复制，objectName 与行为保持唯一），天然满足"搜索忽略分类分页限制"；
-// 清空搜索后按行创建顺序挂回原分类页，并回到左侧导航当前选中的分类页。
-//
-// 数值控件提交时机：不做 valueChanged 即时提交（避免一次连续调节产生一串提交），
-// editingFinished（回车/失焦）时若与当前 StageData 不同才调 EditorCore::setStage；
-// fileDataChanged 时回显刷新控件（新建/打开文件后显示值同步），刷新屏蔽信号防回环。
-//
-// 语义分界（保持既有约定）：舞台宽/深/中心点偏移是文件数据（随存档保存、参与
-// dirty 跟踪），经 EditorCore::setStage 直改直提交、不入撤销栈（撤销栈只覆盖
-// 主视口/Hierarchy/Inspector/时间轴中的可操作对象，舞台只能在本窗口调整，不在
-// 其列）；舞台颜色/网格吸附/显示网格/打帧询问是软件自身设置（AppSettings，
-// QSettings 持久化），不进文件、不弄脏 dirty、不入撤销栈。
-// 阶段10：舞台分类页顶部新增"舞台与准备区"方块编辑器（PrepAreaCanvas，
-// Windows 显示设置式布置图）——准备区布局是文件数据（FileData.prepAreas），
-// 经 EditorCore add/remove/setPrepAreas 直改直提交、不入撤销栈（同 setStage
-// 先例）。
-// 阶段11：舞台页重构为左右双侧布局——左侧 PrepAreaCanvas 画布（吃剩余空间），
-// 右侧固定宽 Inspector（选中对象标题 + QStackedWidget 双页：舞台属性页 /
-// 准备区属性页）。点击画布方块切页：舞台 → 宽/深/中心偏移/颜色；准备区 →
-// X/Y/宽/高（editingFinished 提交，与画布拖拽双向同步）/颜色（色块按钮弹
-// QColorDialog，invalid = 跟随舞台色派生态）。阶段10 的两组属性行启用/禁用
-// 联动随之废止。
+// 舞台页左侧为 PrepAreaCanvas，右侧为选中舞台/准备区的属性页。多舞台与准备区的布局
+// 及属性属于文件数据；新建、删除、拖动和编辑在设置页直接提交，不入撤销栈，主视口只读。
+// 舞台名称/位置与准备区数值在 editingFinished 提交；舞台和道具共用 PropShape 及
+// ShapeEditDialog，舞台形状确定后直接提交。准备区颜色 invalid 表示跟随舞台色派生。
+// 舞台颜色、网格与打帧询问属于 AppSettings，由 QSettings 持久化，不进存档或撤销栈。
+// fileDataChanged 回显文件数据，刷新时屏蔽信号防回环。
 
 #include <QColor>
 #include <QDialog>
@@ -83,13 +62,14 @@ private:
     QDoubleSpinBox* makeStageSpin(double minimum, double maximum,
                                   const QString& objectName);
 
-    void commitStageSpins();    // editingFinished：与当前 StageData 不同才 setStage
-    void refreshStageControls(); // fileDataChanged 回显（屏蔽信号防回环）
+    void commitStageSpins();
+    void commitStageName();
+    void editStageShape();
+    void refreshStageControls();
     void applySearchFilter();   // 搜索过滤 / 清空恢复
     void updateColorSwatch();   // 色块按钮底色与色值文本随当前设置刷新
 
-    // ---- 舞台与准备区方块编辑器（阶段10）/ 右侧 Inspector 双页（阶段11）----
-    QRectF stageRect() const;   // 由当前 StageData 推导的舞台矩形（喂画布用）
+    // ---- 舞台与准备区画布 / 右侧属性页 ----
     void feedPrepCanvas();      // fileDataChanged / 颜色改动后回喂画布内容
     void updatePrepInspector(); // 选中方块联动：Inspector 标题 + 切页 + 该页数值回显
     void updatePrepColorSwatch(); // 准备区色块按钮底色与色值文本随选中区刷新
@@ -105,20 +85,21 @@ private:
     QLabel* m_noMatchLabel = nullptr;      // settingsNoMatchLabel（无匹配占位提示）
     QVBoxLayout* m_searchLayout = nullptr;
 
-    QDoubleSpinBox* m_widthSpin = nullptr;  // stageWidthSpin
-    QDoubleSpinBox* m_depthSpin = nullptr;  // stageDepthSpin
-    QDoubleSpinBox* m_offsetSpin = nullptr; // stageOffsetSpin
+    QLineEdit* m_stageNameEdit = nullptr;
+    QDoubleSpinBox* m_stageXSpin = nullptr;
+    QDoubleSpinBox* m_stageYSpin = nullptr;
+    QPushButton* m_stageShapeButton = nullptr;
     QPushButton* m_colorButton = nullptr;   // stageColorButton
-    PrepAreaCanvas* m_prepCanvas = nullptr;     // prepAreaCanvas（阶段10 方块编辑器）
-    QLabel* m_prepInspectorTitle = nullptr;         // prepInspectorTitle（选中对象名，阶段11）
+    PrepAreaCanvas* m_prepCanvas = nullptr;     // prepAreaCanvas
+    QLabel* m_prepInspectorTitle = nullptr;         // prepInspectorTitle（选中对象名）
     QStackedWidget* m_stageInspectorStack = nullptr; // stageInspectorStack（舞台页/准备区页）
     QWidget* m_stagePropsPage = nullptr;        // stagePropsPage（舞台属性页）
     QWidget* m_prepPropsPage = nullptr;         // prepPropsPage（准备区属性页）
-    QDoubleSpinBox* m_prepXSpin = nullptr;      // prepXSpin（阶段11）
-    QDoubleSpinBox* m_prepYSpin = nullptr;      // prepYSpin（阶段11）
+    QDoubleSpinBox* m_prepXSpin = nullptr;      // prepXSpin
+    QDoubleSpinBox* m_prepYSpin = nullptr;      // prepYSpin
     QDoubleSpinBox* m_prepWidthSpin = nullptr;  // prepWidthSpin
     QDoubleSpinBox* m_prepHeightSpin = nullptr; // prepHeightSpin
-    QPushButton* m_prepColorButton = nullptr;   // prepColorButton（阶段11）
+    QPushButton* m_prepColorButton = nullptr;   // prepColorButton
     QCheckBox* m_gridVisibleCheck = nullptr;    // gridVisibleCheck
     QCheckBox* m_gridSnapCheck = nullptr;       // gridSnapCheck
     QCheckBox* m_keyframePromptCheck = nullptr; // keyframePromptCheck

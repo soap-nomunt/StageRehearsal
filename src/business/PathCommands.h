@@ -1,12 +1,10 @@
 #pragma once
 
-// 路径命令（阶段12）：关键帧间移动路径的一切数据修改载体，入撤销栈。
-// 快照粒度沿用"整条列表"先例：apply 首次执行时捕获 FileData.paths 整体，
-// revert 原样写回（对 redo 幂等，严格互逆）。
-// 零存储默认态不变式由本文件命令维护：type=Line 且 points 为空的段不存在
-// PathData（恢复直线/删空路径点后整个条目移除）。
-// 关键帧级联（moveKeyframe 段标识重绑定 / 段内 upsert 打帧丢弃 / removeKeyframes
-// 相邻两段丢弃 / 删除对象级联）实现在既有关键帧/对象命令内部，与帧改动同快照。
+// 关键帧间移动路径的修改命令，入撤销栈。apply 首次执行时捕获 FileData.paths 整体，
+// revert 原样写回，保证 redo 幂等与严格互逆。
+// 零存储默认态：type=Line 且 points 为空的段不存在 PathData。
+// 改类型、角度、加点、移点和改 t 在提交前做阻挡校验，相交则整条拒绝。
+// 关键帧/对象命令负责路径重绑定与级联删除，并与对应改动共用快照。
 
 #include "Commands.h"
 #include "PathGeometry.h"

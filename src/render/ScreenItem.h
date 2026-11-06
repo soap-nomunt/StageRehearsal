@@ -1,9 +1,7 @@
 #pragma once
 
-// 屏风图元：以定位点为中心的矩形，尺寸取 ObjectData::size，
-// 缺失时用 AppSettings 屏风默认 100×10；颜色取 ObjectData::color。
-// 阶段3：矩形前端中点（局部 +y）带朝向凸点手柄；支持选中高亮。
-// 鼠标手势由 StageView 统一实现。
+// 屏风图元：以定位点为中心，尺寸取 ObjectData::size（缺省用 AppSettings 的 100×10cm），颜色取
+// ObjectData::color；前端（局部 +y）中点带朝向凸点，支持选中高亮。手势由 StageView 实现。
 
 #include "StageObjectItem.h"
 

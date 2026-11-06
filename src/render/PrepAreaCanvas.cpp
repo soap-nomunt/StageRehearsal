@@ -1,5 +1,6 @@
 #include "PrepAreaCanvas.h"
 
+#include "business/PathGeometry.h"
 #include "data/AppSettings.h"
 
 #include <QApplication>
@@ -7,43 +8,34 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTransform>
 
 #include <cmath>
 
 namespace {
-
-constexpr double kMarginPx = 24.0; // 包围盒自适应缩放后的四周留边（像素）
-
-} // namespace
+constexpr double kMarginPx = 24.0;
+}
 
 PrepAreaCanvas::PrepAreaCanvas(const AppSettings* settings, QWidget* parent)
     : QWidget(parent)
     , m_settings(settings)
-    , m_selectedId(stageBlockId())
 {
     setObjectName(QStringLiteral("prepAreaCanvas"));
-    setMinimumHeight(280); // 设置页内留足可操作高度
+    setMinimumHeight(280);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMouseTracking(false);
 }
 
-void PrepAreaCanvas::setContent(const QRectF& stageRect, const QList<PrepAreaData>& prepAreas)
+void PrepAreaCanvas::setContent(const QList<StageData>& stages,
+                                const QList<PrepAreaData>& prepAreas)
 {
-    m_stageRect = stageRect;
+    m_stages = stages;
     m_prepAreas = prepAreas;
-    // 选中的准备区被删（removePrepArea）后回落选中舞台
-    if (m_selectedId != stageBlockId()) {
-        bool exists = false;
-        for (const PrepAreaData& area : m_prepAreas) {
-            if (area.id == m_selectedId) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
-            m_selectedId = stageBlockId();
+    if (!hasBlock(m_selectedId)) {
+        const QString previous = m_selectedId;
+        m_selectedId = m_stages.isEmpty() ? QString() : stageKey(m_stages.first().id);
+        if (previous != m_selectedId)
             emit selectionChanged();
-        }
     }
     updateTransform();
     update();
@@ -51,22 +43,31 @@ void PrepAreaCanvas::setContent(const QRectF& stageRect, const QList<PrepAreaDat
 
 void PrepAreaCanvas::setSelectedId(const QString& id)
 {
-    if (id == m_selectedId)
+    if (id == m_selectedId || !hasBlock(id))
         return;
-    if (id != stageBlockId()) {
-        bool exists = false;
-        for (const PrepAreaData& area : m_prepAreas) {
-            if (area.id == id) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists)
-            return;
-    }
     m_selectedId = id;
     emit selectionChanged();
     update();
+}
+
+bool PrepAreaCanvas::hasBlock(const QString& id) const
+{
+    if (isStageKey(id)) {
+        const QString rawId = idFromKey(id);
+        for (const StageData& stage : m_stages) {
+            if (stage.id == rawId)
+                return true;
+        }
+        return false;
+    }
+    if (id.startsWith(QStringLiteral("prep:"))) {
+        const QString rawId = idFromKey(id);
+        for (const PrepAreaData& area : m_prepAreas) {
+            if (area.id == rawId)
+                return true;
+        }
+    }
+    return false;
 }
 
 QRect PrepAreaCanvas::blockRectFor(const QString& id) const
@@ -77,28 +78,32 @@ QRect PrepAreaCanvas::blockRectFor(const QString& id) const
 
 void PrepAreaCanvas::updateTransform()
 {
-    QRectF bbox = m_stageRect;
-    for (const PrepAreaData& area : m_prepAreas) {
-        bbox = bbox.united(QRectF(area.x - area.width / 2.0, area.y - area.height / 2.0,
-                                  area.width, area.height));
+    QRectF bbox;
+    bool first = true;
+    for (const StageData& stage : m_stages) {
+        const QRectF bounds = blockSceneRect(stageKey(stage.id));
+        bbox = first ? bounds : bbox.united(bounds);
+        first = false;
     }
-    if (bbox.isEmpty()) // 防御：舞台宽高恒 > 0，正常不会走到
+    for (const PrepAreaData& area : m_prepAreas) {
+        const QRectF bounds = blockSceneRect(prepKey(area.id));
+        bbox = first ? bounds : bbox.united(bounds);
+        first = false;
+    }
+    if (first || bbox.isEmpty())
         bbox = QRectF(-1.0, -1.0, 2.0, 2.0);
     m_contentBBox = bbox;
 
     const double availW = qMax(1.0, width() - 2.0 * kMarginPx);
     const double availH = qMax(1.0, height() - 2.0 * kMarginPx);
     m_scale = qMin(availW / bbox.width(), availH / bbox.height());
-    // 包围盒在画布内居中
     m_origin = QPointF((width() - bbox.width() * m_scale) / 2.0 - bbox.left() * m_scale,
                        (height() - bbox.height() * m_scale) / 2.0 - bbox.top() * m_scale);
-    clampPanOffset(); // 适配重算后旧平移偏移可能越界：钳回内容可见（不重置偏移本身）
+    clampPanOffset();
 }
 
 void PrepAreaCanvas::clampPanOffset()
 {
-    // 主视口平移限界靠滚动条范围（sceneRect 外扩余量）；画布无滚动条，等效钳制：
-    // 内容包围盒始终与控件保持相交（留一抹内容可见，平移不会把内容推出视野）
     if (m_contentBBox.isEmpty())
         return;
     const QRectF px = canvasFromScene(m_contentBBox);
@@ -113,32 +118,68 @@ void PrepAreaCanvas::clampPanOffset()
         m_panOffset.ry() += view.bottom() - px.top() - 1.0;
 }
 
+QPainterPath PrepAreaCanvas::blockScenePath(const QString& id) const
+{
+    if (isStageKey(id)) {
+        const QString rawId = idFromKey(id);
+        for (const StageData& stage : m_stages) {
+            if (stage.id != rawId)
+                continue;
+            const QPointF center = (m_dragging && id == m_dragId)
+                ? m_previewCenter : QPointF(stage.x, stage.y);
+            return PathGeometry::shapePath(stage.shape).translated(center);
+        }
+        return QPainterPath();
+    }
+    const QString rawId = idFromKey(id);
+    for (const PrepAreaData& area : m_prepAreas) {
+        if (area.id != rawId)
+            continue;
+        const QPointF center = (m_dragging && id == m_dragId)
+            ? m_previewCenter : QPointF(area.x, area.y);
+        QPainterPath path;
+        path.addRect(QRectF(center.x() - area.width / 2.0, center.y() - area.height / 2.0,
+                            area.width, area.height));
+        return path;
+    }
+    return QPainterPath();
+}
+
 QRectF PrepAreaCanvas::blockSceneRect(const QString& id) const
 {
-    if (id == stageBlockId())
-        return m_stageRect;
-    for (const PrepAreaData& area : m_prepAreas) {
-        if (area.id == id) {
-            // 拖动中的方块画在本地预览位置（松开提交后由 setContent 回喂正式值）
-            const QPointF center = (m_dragging && id == m_dragId)
-                ? m_previewCenter
-                : QPointF(area.x, area.y);
-            return QRectF(center.x() - area.width / 2.0, center.y() - area.height / 2.0,
-                          area.width, area.height);
+    return blockScenePath(id).boundingRect();
+}
+
+QPointF PrepAreaCanvas::blockAnchor(const QString& id) const
+{
+    if (m_dragging && id == m_dragId)
+        return m_previewCenter;
+    const QString rawId = idFromKey(id);
+    if (isStageKey(id)) {
+        for (const StageData& stage : m_stages) {
+            if (stage.id == rawId)
+                return QPointF(stage.x, stage.y);
+        }
+    } else {
+        for (const PrepAreaData& area : m_prepAreas) {
+            if (area.id == rawId)
+                return QPointF(area.x, area.y);
         }
     }
-    return QRectF();
+    return QPointF();
 }
 
 QString PrepAreaCanvas::blockAt(const QPoint& canvasPos) const
 {
-    // 后画的在上层：准备区逆序（后添加的优先命中），舞台恒在底层
+    const QPointF scenePos = sceneFromCanvas(canvasPos);
     for (auto it = m_prepAreas.crbegin(); it != m_prepAreas.crend(); ++it) {
-        if (canvasFromScene(blockSceneRect(it->id)).contains(canvasPos))
-            return it->id;
+        if (blockScenePath(prepKey(it->id)).contains(scenePos))
+            return prepKey(it->id);
     }
-    if (canvasFromScene(m_stageRect).contains(canvasPos))
-        return stageBlockId();
+    for (auto it = m_stages.crbegin(); it != m_stages.crend(); ++it) {
+        if (blockScenePath(stageKey(it->id)).contains(scenePos))
+            return stageKey(it->id);
+    }
     return QString();
 }
 
@@ -155,6 +196,14 @@ QRectF PrepAreaCanvas::canvasFromScene(const QRectF& sceneRect) const
                   sceneRect.width() * m_scale, sceneRect.height() * m_scale);
 }
 
+QPainterPath PrepAreaCanvas::canvasFromScene(const QPainterPath& scenePath) const
+{
+    QTransform transform;
+    transform.translate(m_origin.x() + m_panOffset.x(), m_origin.y() + m_panOffset.y());
+    transform.scale(m_scale, m_scale);
+    return transform.map(scenePath);
+}
+
 QPointF PrepAreaCanvas::snappedToGrid(const QPointF& posCm)
 {
     return QPointF(std::round(posCm.x() / kSnapGridCm) * kSnapGridCm,
@@ -166,55 +215,52 @@ void PrepAreaCanvas::paintEvent(QPaintEvent* event)
     Q_UNUSED(event);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), QColor(QStringLiteral("#242424"))); // 与主视口同底色
+    painter.fillRect(rect(), QColor(QStringLiteral("#242424")));
 
     const QColor stageColor =
         m_settings ? m_settings->stageColor() : AppSettings::defaultStageColor();
-
-    // 舞台在底层，准备区按列表顺序叠画；准备区逐区取色（阶段11）：独立色优先，
-    // invalid 派生态回退舞台色深色变体（与 StageScene::drawBackground 回退逻辑同式）
-    drawBlock(&painter, stageBlockId(), stageColor, QStringLiteral("舞台"),
-              m_stageRect.width(), m_stageRect.height());
-    for (const PrepAreaData& area : m_prepAreas)
-        drawBlock(&painter, area.id,
-                  area.color.isValid() ? area.color : stageColor.darker(160),
-                  area.name, area.width, area.height);
+    for (const StageData& stage : m_stages)
+        drawBlock(&painter, stageKey(stage.id), stageColor, stage.name);
+    for (const PrepAreaData& area : m_prepAreas) {
+        drawBlock(&painter, prepKey(area.id),
+                  area.color.isValid() ? area.color : stageColor.darker(160), area.name);
+    }
 }
 
 void PrepAreaCanvas::drawBlock(QPainter* painter, const QString& id, const QColor& fill,
-                               const QString& name, double widthCm, double heightCm) const
+                               const QString& name) const
 {
-    const QRectF r = canvasFromScene(blockSceneRect(id));
+    const QPainterPath path = canvasFromScene(blockScenePath(id));
+    const QRectF r = path.boundingRect();
     if (r.isEmpty())
         return;
 
     painter->setPen(Qt::NoPen);
     painter->setBrush(fill);
-    painter->drawRect(r);
+    painter->drawPath(path);
 
-    // 选中高亮：与主视口同一套亮蓝描边（先垫深色底保证醒目）
     if (id == m_selectedId) {
         QPen underPen(QColor(QStringLiteral("#1a1a1a")));
         underPen.setWidth(5);
         painter->setPen(underPen);
         painter->setBrush(Qt::NoBrush);
-        painter->drawRect(r);
+        painter->drawPath(path);
         QPen pen(QColor(QStringLiteral("#4a90d9")));
         pen.setWidth(3);
         painter->setPen(pen);
-        painter->drawRect(r);
+        painter->drawPath(path);
     } else {
         QPen pen(QColor(QStringLiteral("#333333")));
         pen.setWidth(1);
         painter->setPen(pen);
         painter->setBrush(Qt::NoBrush);
-        painter->drawRect(r);
+        painter->drawPath(path);
     }
 
-    // 方块内居中两行文字（仿 Windows 显示设置）：名称 + "宽 × 深"
     painter->setPen(QColor(QStringLiteral("#f0f0f0")));
     const QString dims = QStringLiteral("%1 × %2 cm")
-                             .arg(QString::number(widthCm), QString::number(heightCm));
+        .arg(QString::number(blockSceneRect(id).width()),
+             QString::number(blockSceneRect(id).height()));
     painter->drawText(r, Qt::AlignCenter, name + QLatin1Char('\n') + dims);
 }
 
@@ -226,15 +272,10 @@ void PrepAreaCanvas::resizeEvent(QResizeEvent* event)
 
 void PrepAreaCanvas::mousePressEvent(QMouseEvent* event)
 {
-    // 手势嵌套防护（同主视口）：手势进行中吞掉其余按下
     if (m_panning || !m_dragId.isEmpty()) {
         event->accept();
         return;
     }
-
-    // 右键平移（同主视口 StageView）：任意位置（空白/方块上一视同仁）按下即进入
-    // 平移手势、握拳光标；越过阈值才移动（mouseMoveEvent），纯点击不弹菜单与否由
-    // contextMenuEvent 按 m_panMoved 判定——平移不改变选中、不动数据
     if (event->button() == Qt::RightButton) {
         m_panning = true;
         m_panMoved = false;
@@ -244,7 +285,6 @@ void PrepAreaCanvas::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
-
     if (event->button() == Qt::LeftButton) {
         const QString hit = blockAt(event->pos());
         if (!hit.isEmpty()) {
@@ -253,15 +293,11 @@ void PrepAreaCanvas::mousePressEvent(QMouseEvent* event)
                 emit selectionChanged();
                 update();
             }
-            if (hit != stageBlockId()) {
-                // 准备区可拖：记录按下点与抓取偏移，越过阈值后进入拖动
-                m_dragId = hit;
-                m_dragging = false;
-                m_pressPos = event->pos();
-                const QRectF sceneRect = blockSceneRect(hit);
-                m_grabOffset = sceneRect.center() - sceneFromCanvas(event->pos());
-                m_previewCenter = sceneRect.center();
-            }
+            m_dragId = hit;
+            m_dragging = false;
+            m_pressPos = event->pos();
+            m_grabOffset = blockAnchor(hit) - sceneFromCanvas(event->pos());
+            m_previewCenter = blockAnchor(hit);
         }
         event->accept();
         return;
@@ -274,12 +310,9 @@ void PrepAreaCanvas::mouseMoveEvent(QMouseEvent* event)
     if (m_panning) {
         const QPoint pos = event->pos();
         if (!m_panMoved
-            && (pos - m_panPressPos).manhattanLength()
-                >= QApplication::startDragDistance()) {
+            && (pos - m_panPressPos).manhattanLength() >= QApplication::startDragDistance())
             m_panMoved = true;
-        }
         if (m_panMoved) {
-            // 内容随手（主视口滚动条 value−delta 的等效方向：拖右内容右移）
             m_panOffset += QPointF(pos - m_lastPanPos);
             clampPanOffset();
             update();
@@ -290,12 +323,9 @@ void PrepAreaCanvas::mouseMoveEvent(QMouseEvent* event)
     }
     if (!m_dragId.isEmpty()) {
         if (!m_dragging
-            && (event->pos() - m_pressPos).manhattanLength()
-                >= QApplication::startDragDistance()) {
+            && (event->pos() - m_pressPos).manhattanLength() >= QApplication::startDragDistance())
             m_dragging = true;
-        }
         if (m_dragging) {
-            // 实时本地预览（50cm 网格吸附）；松开才发一次提交
             m_previewCenter = snappedToGrid(sceneFromCanvas(event->pos()) + m_grabOffset);
             update();
         }
@@ -309,8 +339,8 @@ void PrepAreaCanvas::mouseReleaseEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::RightButton && m_panning) {
         m_panning = false;
-        unsetCursor(); // 平移结束恢复箭头（画布无悬停指针逻辑）
-        event->accept(); // m_panMoved 保留给 contextMenuEvent 判定是否弹菜单
+        unsetCursor();
+        event->accept();
         return;
     }
     if (event->button() == Qt::LeftButton && !m_dragId.isEmpty()) {
@@ -319,8 +349,10 @@ void PrepAreaCanvas::mouseReleaseEvent(QMouseEvent* event)
         m_dragId.clear();
         m_dragging = false;
         if (moved) {
-            // 松开才发一次移动请求（吸附后坐标）；预览保持到 setContent 回喂
-            emit prepAreaMoveRequested(id, m_previewCenter.x(), m_previewCenter.y());
+            if (isStageKey(id))
+                emit stageMoveRequested(idFromKey(id), m_previewCenter.x(), m_previewCenter.y());
+            else
+                emit prepAreaMoveRequested(idFromKey(id), m_previewCenter.x(), m_previewCenter.y());
         }
         event->accept();
         return;
@@ -331,27 +363,33 @@ void PrepAreaCanvas::mouseReleaseEvent(QMouseEvent* event)
 void PrepAreaCanvas::contextMenuEvent(QContextMenuEvent* event)
 {
     if (m_panMoved) {
-        // 右键平移后松开触发的这次：吞掉，不弹菜单（同主视口）
         m_panMoved = false;
         event->accept();
         return;
     }
 
     const QString hit = blockAt(event->pos());
-    if (hit == stageBlockId())
-        return; // 右键舞台：无菜单（舞台唯一，不可新建/删除）
-
+    const QPointF scenePos = snappedToGrid(sceneFromCanvas(event->pos()));
     if (hit.isEmpty()) {
         QMenu menu(this);
-        QAction* addAction = menu.addAction(QStringLiteral("新建准备区"));
-        if (menu.exec(event->globalPos()) == addAction) {
-            const QPointF scenePos = snappedToGrid(sceneFromCanvas(event->pos()));
+        QAction* addStageAction = menu.addAction(QStringLiteral("新建舞台"));
+        QAction* addPrepAction = menu.addAction(QStringLiteral("新建准备区"));
+        QAction* chosen = menu.exec(event->globalPos());
+        if (chosen == addStageAction)
+            emit stageAddRequested(scenePos.x(), scenePos.y());
+        else if (chosen == addPrepAction)
             emit prepAreaAddRequested(scenePos.x(), scenePos.y());
-        }
-    } else {
-        QMenu menu(this);
-        QAction* removeAction = menu.addAction(QStringLiteral("删除"));
-        if (menu.exec(event->globalPos()) == removeAction)
-            emit prepAreaRemoveRequested(hit);
+        return;
+    }
+
+    QMenu menu(this);
+    QAction* removeAction = menu.addAction(isStageKey(hit) ? QStringLiteral("删除舞台")
+                                                           : QStringLiteral("删除准备区"));
+    removeAction->setEnabled(!isStageKey(hit) || m_stages.size() > 1);
+    if (menu.exec(event->globalPos()) == removeAction) {
+        if (isStageKey(hit))
+            emit stageRemoveRequested(idFromKey(hit));
+        else
+            emit prepAreaRemoveRequested(idFromKey(hit));
     }
 }

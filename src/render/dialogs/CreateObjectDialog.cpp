@@ -16,7 +16,7 @@ CreateObjectDialog::CreateObjectDialog(QWidget* parent)
     m_actorRadio = new QRadioButton(QStringLiteral("演员"), this);
     m_screenRadio = new QRadioButton(QStringLiteral("屏风"), this);
     m_groupRadio = new QRadioButton(QStringLiteral("空对象"), this);
-    m_propRadio = new QRadioButton(QStringLiteral("舞台道具"), this); // 阶段13 起可选
+    m_propRadio = new QRadioButton(QStringLiteral("舞台道具"), this);
     m_propRadio->setObjectName(QStringLiteral("propRadio")); // 供自测定位
     m_actorRadio->setChecked(true);
 

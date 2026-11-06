@@ -1,51 +1,9 @@
 // 数据层自测程序（独立可执行目标，不影响主程序）。
-// 覆盖：存档往返逐字段比对、损坏/版本不符/缺失/结构非法文件的错误枚举、
-// AppSettings 的 QSettings 跨进程持久化、RuntimeData 基本行为；
-// 业务层命令 apply/revert（含层级整理 reparent、级联删除）、EditorCore 集成、
-// parent/group 存档兼容（旧存档无 parent 字段视为顶层）；
-// 阶段4：UndoStack 入栈/撤销/重做/redo 区清空/文件替换清栈、
-// 20 步确定性操作序列逐级撤销回初始再逐级重做一致。
-// 阶段5：TimelinePlayer 插值（直线匀速/最短弧/首前末后保持/单帧/乱序防御）、
-// 时间轴命令往返（upsert/删除/改时刻/标签/时长自动延长）、打帧流程
-// （已有帧直接更新/无帧询问/选否零变更/抑制直打/打帧按钮显示值/空对象跳过）、
-// 撤销/重做关键帧命令后游标处插值立即刷新、播放 tick 到末尾自动停止。
-// 时间轴交互完善追加：批量改时刻（多对象平移/覆盖/clamp 0/同批后者覆盖前者/
-// 时长延长/redo 幂等）、场次标签移动（重排/名不变/时长延长）、EditorCore
-// 关键帧级剪贴板（游标对齐粘贴/相对间隔/upsert 覆盖/撤销/目标删除跳过）。
-// 阶段6 追加：RuntimeData dirty 跟踪（快照比较、dirtyChanged 只在翻转时发、
-// 撤销回已存内容 = 干净）。
-// 阶段7：EditorCore::setStage 直改直提交语义——合法修改生效 / 宽深非法拒绝 /
-// 无变更不提交 / 不产生撤销条目（canUndo 不变）/ undo 不影响舞台值。
-// 阶段8：AppSettings 最近使用列表（MRU：追加置顶 / 大小写不敏感去重 / 超 10 条
-// 截断 / removeRecentFile / 跨实例读回）；RuntimeData::openFile/saveFile 成功
-// 入 MRU、openFile 失败不入。
-// 阶段10：存档 v2——台下准备区 PrepAreaData（往返逐字段一致 / v1 存档迁移为
-// 空列表 / version 受理区间 [1,2] / 非法字段拒载）；EditorCore::setPrepAreas /
-// addPrepArea / removePrepArea 直改直提交（校验拒绝 / 自动命名递增 / 不入
-// 撤销栈 / undo 不影响准备区）。
-// 阶段11：存档 v3——PrepAreaData 新增 color（显式色往返 / invalid = 派生态 /
-// v2 存档 prepAreas 无 color 键宽容迁移为派生态 / 受理区间 [1,3]，version=4 才拒）；
-// setPrepAreas 颜色变更生效（operator== 含 color，dirty 判定不失效）。
-// 阶段12：存档 v4——FileData.paths 移动路径（往返逐字段 / v3 无 paths 节点宽容
-// 迁移为空 / 受理区间 [1,4]，version=5 才拒）；EditorCore 路径命令（类型切换/
-// 圆心角钳制/加点保形/拖点/删点合并/t 滑动保序/恢复直线）与关键帧级联（改时刻
-// 重绑定、段内打帧丢弃、删帧相邻两段丢弃、删对象级联）及撤销恢复；插值弧长匀速
-// 数值断言（等 t 步进 = 等弧长步进，无路径段与旧行为逐位一致）。
-// 阶段13：存档 v5——ObjectData 道具字段（shape/scaleX/scaleY/standable）往返逐字段 /
-// v4 迁移宽容缺省 / 非法形状回退默认矩形；EditorCore 支持 createObject(Prop) /
-// reparent 可作子不可作父 / setPropScale/setPropStandable/setPropShape 命令；
-// 合围校验纯函数全分支（validatePropShape：顶点数/零长边/直线与弧边自交/退化）；
-// 阻挡判定（pathBlocked：屏风/不可站立道具扫掠相交，演员不挡，自身排除，不溯及
-// 既往）+ PathCommands 五类操作提交前拒绝。
-// 阶段14：存档 v6——FileData.resources 项目资源库（往返逐字段 / v5 迁移为空 /
-// 非法路径与重复 id/别名拒载）；ResourceFiles 路径安全、导入复制不覆盖、
-// 另存为整目录复制（含未引用文件）；EditorCore 资源添加/移除/重命名命令及
-// 撤销重做、资源与对象/双帧段/路径的选中仲裁。
-// 阶段13 修复（开发者实测漏洞）：位置变更类关键帧写入统一收口
-// UpsertKeyframesCommand 扫掠判定——受影响相邻段逐段判定（更新帧前后两段/插入
-// 劈段劈出两段/首前末后单侧），纯旋转/零位移跳过，穿阻挡整条回滚零撤销条目；
-// 拖拽/方向键/Inspector/打帧/粘贴关键帧全覆盖；已有 PathData 段按弧线路径判定；
-// 多对象批量任一受阻整批拒绝。
+// 覆盖当前 v8 存档的逐字段往返、v1~v7 旧档迁移，以及损坏、缺失、版本和结构校验；
+// 多舞台与自定义形状、准备区、移动路径、道具、资源库和时间轴音频。
+// 覆盖 AppSettings/QSettings 持久化与 MRU、RuntimeData 状态及 dirty 跟踪；
+// EditorCore 与命令的 apply/revert、撤销栈、层级整理、复制和级联删除；
+// 关键帧与插值、路径几何、形状合围校验，以及位置变更提交前的扫掠阻挡。
 #include "business/Commands.h"
 #include "business/EditorCore.h"
 #include "business/KeyframeCommands.h"
@@ -73,6 +31,8 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+
+#include <limits>
 
 namespace {
 
@@ -107,14 +67,17 @@ bool writeTextFile(const QString& path, const QByteArray& content)
     return file.write(content) == content.size();
 }
 
-// 构造一份带自定义数值的数据：舞台 / 演员（3 关键帧）/ 屏风（size + 2 关键帧）/
-// 2 个准备区（阶段10；阶段11 起 prep1 显式色、prep2 派生态，覆盖两条颜色路径）/
-// 2 个场次标签。
+// 构造带自定义数值的数据：舞台 / 演员（3 关键帧）/ 屏风（size + 2 关键帧）/
+// 2 个准备区（prep1 显式色、prep2 派生态）/ 2 个场次标签。
 // 数值均取二进制可精确表示的“整齐”值，保证 double 严格相等。
 FileData makeSampleData()
 {
     FileData data;
-    data.stage = { 1500.0, 900.0, 50.0 };
+    StageData stage;
+    stage.x = 50.0;
+    stage.y = 450.0;
+    stage.shape = rectangleShape(1500.0, 900.0);
+    data.stages = { stage };
 
     ObjectData actor;
     actor.id = QStringLiteral("actor-001");
@@ -142,7 +105,7 @@ FileData makeSampleData()
     };
     data.objects.append(screen);
 
-    // 台下准备区（阶段10）：舞台左外侧 / 台下各一
+    // 台下准备区：舞台左外侧 / 台下各一
     PrepAreaData prep1;
     prep1.id = QStringLiteral("prep-001");
     prep1.name = QStringLiteral("准备区1");
@@ -150,7 +113,7 @@ FileData makeSampleData()
     prep1.y = 450.0;
     prep1.width = 400.0;
     prep1.height = 300.0;
-    prep1.color = QColor(QStringLiteral("#d35400")); // 阶段11：显式独立色
+    prep1.color = QColor(QStringLiteral("#d35400")); // 显式独立色
     data.prepAreas.append(prep1);
 
     PrepAreaData prep2;
@@ -160,10 +123,10 @@ FileData makeSampleData()
     prep2.y = 1150.0;
     prep2.width = 600.0;
     prep2.height = 400.0;
-    // color 保持 invalid（阶段11：派生态路径）
+    // color 保持 invalid，走派生态路径
     data.prepAreas.append(prep2);
 
-    // 移动路径（阶段12，v4）：actor-001 的 2.0→5.5 段配一条弧线（1 路径点 + 2 段圆心角）
+    // v4 引入的移动路径：actor-001 的 2.0→5.5 段配一条弧线（1 路径点 + 2 段圆心角）
     PathData path;
     path.objectId = QStringLiteral("actor-001");
     path.from = 2.0;
@@ -181,6 +144,21 @@ FileData makeSampleData()
     return data;
 }
 
+QJsonObject makeLegacyStageRoot(const FileData& data, int version,
+                                double width = 1500.0, double depth = 900.0,
+                                double centerOffset = 50.0)
+{
+    QJsonObject root = JsonStore::toJson(data);
+    root[QStringLiteral("version")] = version;
+    root.remove(QStringLiteral("stages"));
+    QJsonObject stage;
+    stage[QStringLiteral("width")] = width;
+    stage[QStringLiteral("depth")] = depth;
+    stage[QStringLiteral("centerOffset")] = centerOffset;
+    root[QStringLiteral("stage")] = stage;
+    return root;
+}
+
 void testTypeMapping()
 {
     ObjectType type = ObjectType::Actor;
@@ -193,8 +171,8 @@ void testTypeMapping()
     CHECK(!objectTypeFromString(QStringLiteral("camera"), type), "未知类型字符串被拒绝");
 }
 
-// 阶段2：角度制式换算（RenderUtil.h，不依赖 Widgets）。
-// 需求制式：0°=+y（朝下）、逆时针增大；验收约定 rotation=90 朝左（−x）。
+// 角度制式换算（RenderUtil.h，不依赖 Widgets）。
+// 数据角度：0°=+y（朝下）、逆时针增大，rotation=90 朝左（−x）。
 void testAngleConversion()
 {
     // 需求角度 → Qt setRotation 角度：恒等映射（推导见 RenderUtil.h 注释）
@@ -217,7 +195,7 @@ void testAngleConversion()
           "rotation=270 → 朝向 +x（朝右）");
 }
 
-// 阶段3：rotationFromVector 反向换算（归一化到 [0,360)，与 directionVector 往返一致）
+// rotationFromVector 反向换算（归一化到 [0,360)，与 directionVector 往返一致）
 void testRotationFromVector()
 {
     // 基准方向向量 → 需求角度
@@ -247,7 +225,7 @@ void testRotationFromVector()
     }
 }
 
-// 阶段3：命令 apply/revert 往返（移动/创建/删除各一，revert 后 FileData 逐字段还原）
+// 命令 apply/revert 往返（移动/创建/删除各一，revert 后 FileData 逐字段还原）
 void testCommandRoundTrip()
 {
     const FileData original = makeSampleData();
@@ -305,7 +283,7 @@ void testCommandRoundTrip()
     }
 }
 
-// 阶段3：EditorCore 集成（命令提交回数据层 / 唯一名 / 剪贴板 / 选中剔除）
+// EditorCore 集成（命令提交回数据层 / 唯一名 / 剪贴板 / 选中剔除）
 // 注意：每次命令提交都整体替换 FileData，故只跨操作持有 id 副本，数据随用随取。
 void testEditorCore()
 {
@@ -413,7 +391,7 @@ void testEditorCore()
     CHECK(core.selection()->isEmpty(), "删除后选中态自动剔除");
 }
 
-// 阶段3.5：含分组嵌套的存档往返 + 旧存档（无 parent 字段）加载兼容
+// 含分组嵌套的存档往返 + 旧存档（无 parent 字段）加载兼容
 void testParentGroupJson(QTemporaryDir& dir)
 {
     // 分组 + 子对象 + 孙对象 + 顶层屏风，parentId 各不相同
@@ -501,7 +479,7 @@ void testParentGroupJson(QTemporaryDir& dir)
           "parent 字段类型非法返回 InvalidData");
 }
 
-// 阶段3.5：ReparentObjectsCommand apply/revert 往返（含排序变化）
+// ReparentObjectsCommand apply/revert 往返（含排序变化）
 void testReparentCommand()
 {
     // DFS 顺序：甲, 乙, 组1(丙, 大屏), 丁
@@ -583,7 +561,7 @@ void testReparentCommand()
     }
 }
 
-// 阶段3.5：RemoveObjectsCommand 级联删除整棵子树，revert 原位还原
+// RemoveObjectsCommand 级联删除整棵子树，revert 原位还原
 void testCascadeRemove()
 {
     FileData original;
@@ -636,7 +614,7 @@ void testCascadeRemove()
     }
 }
 
-// 阶段3.5：EditorCore 空对象创建 / reparent 校验 / 子树复制粘贴
+// EditorCore 空对象创建 / reparent 校验 / 子树复制粘贴
 void testEditorCoreGroupReparent()
 {
     RuntimeData runtime;
@@ -686,7 +664,7 @@ void testEditorCoreGroupReparent()
               && core.findObject(actor1)->parentId == group1,
           "拒绝的 reparent 不产生任何变更");
 
-    // 道具 reparent 规则（阶段13）：可作子、不可作父
+    // 道具 reparent 规则：可作子、不可作父
     {
         FileData injected = runtime.fileData();
         ObjectData prop;
@@ -751,8 +729,8 @@ void testEditorCoreGroupReparent()
     CHECK(core.selection()->isEmpty(), "级联删除后选中态剔除");
 }
 
-// 阶段4：UndoStack 基础行为（入栈/撤销/重做往返、无变更不入栈、
-// 新命令清空 redo 区、新建/打开文件清栈、fileReplaced 信号时机）
+// UndoStack 基础行为：入栈/撤销/重做往返、无变更不入栈、
+// 新命令清空 redo 区、新建/打开文件清栈、fileReplaced 信号时机。
 void testUndoStack(QTemporaryDir& dir)
 {
     RuntimeData runtime;
@@ -821,9 +799,8 @@ void testUndoStack(QTemporaryDir& dir)
     CHECK(core.canUndo(), "saveFile 不清空撤销栈");
 }
 
-// 阶段4 验收硬性要求：20 步确定性操作序列（覆盖移动/旋转/创建/删除/粘贴/改名/
-// reparent/改颜色/改屏风大小），每步记录 FileData 快照；随后逐级撤销，每级断言
-// FileData 与上一快照逐字段相等，直到回到初始状态；再逐级重做，每级与快照一致。
+// 20 步确定性操作序列覆盖移动/旋转/创建/删除/粘贴/改名/reparent/改颜色/改屏风大小。
+// 每步记录 FileData 快照；逐级撤销回初始状态，再逐级重做，每级均逐字段比对快照。
 void testUndoRedoSequence()
 {
     RuntimeData runtime;
@@ -836,7 +813,7 @@ void testUndoRedoSequence()
         CHECK(ok, QStringLiteral("序列 %1：命令提交成功").arg(name));
         snapshots.append(runtime.fileData());
     };
-    // 游标时刻语义下取"当前显示值"作为旋转等新绝对值的基准（阶段5 起 transform 为静态值）
+    // 游标时刻语义下取当前显示值作为新绝对值的基准，transform 保持静态值
     const auto displayOf = [&core](const QString& id) {
         Transform value;
         core.displayTransform(id, value);
@@ -918,7 +895,7 @@ void testUndoRedoSequence()
     CHECK(!core.redo(), "重做到底后继续重做返回 false");
 }
 
-// 阶段5：关键帧插值纯函数（位置直线匀速、朝向最短弧匀速、首前/末后保持、
+// 关键帧插值纯函数（位置直线匀速、朝向最短弧匀速、首前/末后保持、
 // 无关键帧用静态值、单帧任意时刻等于该帧、乱序输入防御）
 void testInterpolation()
 {
@@ -953,7 +930,6 @@ void testInterpolation()
     CHECK(TimelinePlayer::interpolate(object, 5.0).rotation == 40.0,
           "插值：最短弧 100°→340° 中点 40°（走 -120°）");
 
-    // 单帧任意时刻等于该帧
     object.keyframes = { { 3.0, 50.0, 60.0, 30.0 } };
     CHECK(TimelinePlayer::interpolate(object, 0.0) == Transform({ 50.0, 60.0, 30.0 })
               && TimelinePlayer::interpolate(object, 99.0) == Transform({ 50.0, 60.0, 30.0 }),
@@ -965,7 +941,7 @@ void testInterpolation()
           "插值：乱序关键帧列表防御性排序");
 }
 
-// 阶段5：时间轴命令 apply/revert 往返（upsert 插入/更新/批量、删除、改时刻、
+// 时间轴命令 apply/revert 往返（upsert 插入/更新/批量、删除、改时刻、
 // 标签添加/改名/删除、时长自动延长及撤销还原）
 void testKeyframeCommands()
 {
@@ -1251,7 +1227,7 @@ void testTimelineElementEditing()
     }
 }
 
-// 阶段5：打帧流程（需求第 20 条，业务层主导，确认回调模拟弹窗决策）
+// 打帧流程由业务层主导，确认回调模拟弹窗决策。
 void testKeyframeWorkflow()
 {
     RuntimeData runtime;
@@ -1406,8 +1382,7 @@ void testKeyframeWorkflow()
     }
 }
 
-// 阶段5 验收硬点（实施计划风险2）：撤销/重做关键帧命令后，游标处插值立即刷新；
-// 播放 tick 驱动游标推进，到末尾自动停止
+// 撤销/重做关键帧命令后游标处插值立即刷新；播放 tick 驱动游标推进，到末尾自动停止。
 void testTimelineUndoRefresh()
 {
     RuntimeData runtime;
@@ -1486,7 +1461,7 @@ void testRoundTrip(QTemporaryDir& dir)
 
     const FileData& loaded = loadResult.data;
     CHECK(loaded.version == kFileDataVersion, "version 字段一致");
-    CHECK(loaded.stage == original.stage, "StageData 逐字段一致");
+    CHECK(loaded.stages == original.stages, "StageData 列表逐字段一致");
     CHECK(loaded.objects.size() == 2, "对象数量一致（演员+屏风）");
     CHECK(loaded.objects == original.objects, "ObjectData（含关键帧、屏风 size）逐字段一致");
     CHECK(loaded.prepAreas.size() == 2, "准备区数量一致");
@@ -1500,6 +1475,192 @@ void testRoundTrip(QTemporaryDir& dir)
           "PathData（object/from/to/type/points/legAngles）逐字段一致");
     CHECK(loaded.timeline == original.timeline, "TimelineData（含场次标签）逐字段一致");
     CHECK(loaded == original, "FileData 整体一致");
+}
+
+void testMultiStageJson(QTemporaryDir& dir)
+{
+    FileData original = FileData::createDefault();
+    StageData& mainStage = original.stages[0];
+    mainStage.id = QStringLiteral("stage-main");
+    mainStage.name = QStringLiteral("主舞台");
+    mainStage.x = -125.0;
+    mainStage.y = 450.0;
+    mainStage.shape = rectangleShape(1500.0, 900.0);
+
+    StageData circleStage;
+    circleStage.id = QStringLiteral("stage-circle");
+    circleStage.name = QStringLiteral("圆形舞台");
+    circleStage.x = 1600.0;
+    circleStage.y = -200.0;
+    circleStage.shape = PropShape { { { 50.0, 0.0 }, { -50.0, 0.0 } },
+                                    { -180.0, -180.0 } };
+    original.stages.append(circleStage);
+
+    const QString path = dir.filePath(QStringLiteral("multi-stage-roundtrip.json"));
+    const SaveResult saveResult = JsonStore::save(path, original);
+    CHECK(saveResult.ok, "多舞台存档保存成功：" + saveResult.message);
+    const LoadResult loaded = JsonStore::load(path);
+    CHECK(loaded.ok(), "多舞台存档读回成功：" + loaded.message);
+    CHECK(loaded.ok() && loaded.data.stages == original.stages,
+          "多舞台 id/name/x/y/shape 逐字段 JSON 往返一致");
+    CHECK(loaded.ok() && loaded.data == original, "多舞台 FileData 整体往返一致");
+
+    const QJsonObject root = JsonStore::toJson(original);
+    const QJsonArray validStages = root.value(QStringLiteral("stages")).toArray();
+    CHECK(root.value(QStringLiteral("version")).toInt() == 8
+              && validStages.size() == 2 && !root.contains(QStringLiteral("stage")),
+          "v8 写出 stages 数组且不再写旧 stage 节点");
+
+    const auto rejectStages = [&root](const QJsonArray& stages) {
+        QJsonObject invalid = root;
+        invalid[QStringLiteral("stages")] = stages;
+        return JsonStore::fromJson(invalid);
+    };
+    {
+        QJsonArray stages = validStages;
+        QJsonObject stage = stages.at(1).toObject();
+        stage[QStringLiteral("id")] = stages.at(0).toObject().value(QStringLiteral("id"));
+        stages[1] = stage;
+        const LoadResult result = rejectStages(stages);
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "多舞台重复 id 拒载");
+    }
+    {
+        QJsonArray stages = validStages;
+        QJsonObject stage = stages.at(1).toObject();
+        stage[QStringLiteral("name")] = QStringLiteral("  主舞台  ");
+        stages[1] = stage;
+        const LoadResult result = rejectStages(stages);
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "多舞台 trim 后重复 name 拒载");
+    }
+    {
+        QJsonArray stages = validStages;
+        QJsonObject stage = stages.at(0).toObject();
+        stage[QStringLiteral("id")] = QString();
+        stages[0] = stage;
+        const LoadResult result = rejectStages(stages);
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "多舞台空 id 拒载");
+    }
+    {
+        QJsonArray stages = validStages;
+        QJsonObject stage = stages.at(0).toObject();
+        stage[QStringLiteral("name")] = QStringLiteral("   ");
+        stages[0] = stage;
+        const LoadResult result = rejectStages(stages);
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "多舞台空名拒载");
+    }
+    const LoadResult empty = rejectStages(QJsonArray {});
+    CHECK(!empty.ok() && empty.error == LoadError::InvalidData,
+          "多舞台空数组拒载（至少一个舞台）");
+
+    {
+        FileData invalid = original;
+        invalid.stages[0].shape =
+            PropShape { { { -50.0, -50.0 }, { 50.0, 50.0 }, { 50.0, -50.0 },
+                          { -50.0, 50.0 } },
+                        { 0.0, 0.0, 0.0, 0.0 } };
+        const LoadResult result = JsonStore::fromJson(JsonStore::toJson(invalid));
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "v8 舞台蝴蝶结自交形状拒载");
+    }
+    {
+        FileData invalid = original;
+        invalid.stages[0].shape = PropShape { { { 50.0, 0.0 }, { -50.0, 0.0 } },
+                                               { -180.0, 180.0 } };
+        const LoadResult result = JsonStore::fromJson(JsonStore::toJson(invalid));
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "v8 舞台两顶点同向弧零面积形状拒载");
+    }
+    {
+        FileData invalid = original;
+        invalid.stages[0].x = std::numeric_limits<double>::infinity();
+        const LoadResult result = JsonStore::fromJson(JsonStore::toJson(invalid));
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "v8 舞台位置 infinity 拒载");
+    }
+    {
+        FileData invalid = original;
+        invalid.stages[0].shape.vertices[0].x = std::numeric_limits<double>::quiet_NaN();
+        const LoadResult result = JsonStore::fromJson(JsonStore::toJson(invalid));
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "v8 舞台顶点 NaN 拒载");
+    }
+    {
+        FileData invalid = original;
+        invalid.stages[0].shape.edgeAngles[0] = std::numeric_limits<double>::infinity();
+        const LoadResult result = JsonStore::fromJson(JsonStore::toJson(invalid));
+        CHECK(!result.ok() && result.error == LoadError::InvalidData,
+              "v8 舞台弧角 infinity 拒载");
+    }
+
+    for (int sourceVersion = 1; sourceVersion <= 7; ++sourceVersion) {
+        const LoadResult migrated = JsonStore::fromJson(
+            makeLegacyStageRoot(FileData::createDefault(), sourceVersion));
+        CHECK(migrated.ok(), QStringLiteral("v%1 旧 stage 存档迁移成功").arg(sourceVersion));
+        if (!migrated.ok())
+            continue;
+        CHECK(migrated.data.version == kFileDataVersion && migrated.data.stages.size() == 1,
+              QStringLiteral("v%1 旧 stage 迁移为一个舞台并升至当前版本").arg(sourceVersion));
+        if (migrated.data.stages.size() != 1)
+            continue;
+        const StageData& stage = migrated.data.stages.first();
+        CHECK(stage.id == QStringLiteral("stage-001")
+                  && stage.name == QStringLiteral("舞台1")
+                  && stage.x == 50.0 && stage.y == 450.0
+                  && stage.shape == rectangleShape(1500.0, 900.0),
+              QStringLiteral("v%1 旧 stage 字段等效迁移").arg(sourceVersion));
+        if (stage.shape.vertices.isEmpty())
+            continue;
+        double left = stage.x + stage.shape.vertices.first().x;
+        double right = left;
+        double top = stage.y + stage.shape.vertices.first().y;
+        double bottom = top;
+        for (const PathPoint& point : stage.shape.vertices) {
+            left = qMin(left, stage.x + point.x);
+            right = qMax(right, stage.x + point.x);
+            top = qMin(top, stage.y + point.y);
+            bottom = qMax(bottom, stage.y + point.y);
+        }
+        CHECK(left == -700.0 && right == 800.0 && top == 0.0 && bottom == 900.0,
+              QStringLiteral("v%1 旧 stage 范围等效：centerOffset±w/2，0..depth")
+                  .arg(sourceVersion));
+    }
+
+    const QJsonObject tinyLegacy =
+        makeLegacyStageRoot(FileData::createDefault(), 7, 1.0, 1.0, 25.0);
+    const QString tinyPath = dir.filePath(QStringLiteral("v7-tiny-stage.json"));
+    CHECK(writeTextFile(tinyPath, QJsonDocument(tinyLegacy).toJson()),
+          "1×1 旧舞台测试准备：写入 v7 存档");
+    RuntimeData tinyRuntime;
+    const LoadResult tinyLoaded = tinyRuntime.openFile(tinyPath);
+    CHECK(tinyLoaded.ok() && tinyRuntime.fileData().stages.size() == 1
+              && tinyRuntime.fileData().stages.first().shape == rectangleShape(1.0, 1.0),
+          "旧档 width=1/depth=1 迁移保留 1×1 矩形");
+    if (tinyLoaded.ok() && tinyRuntime.fileData().stages.size() == 1) {
+        EditorCore tinyCore(&tinyRuntime);
+        const QString tinyId = tinyRuntime.fileData().stages.first().id;
+        const PropShape tinyShape = tinyRuntime.fileData().stages.first().shape;
+        CHECK(tinyCore.setStageName(tinyId, QStringLiteral("旧微型舞台"))
+                  && tinyCore.findStage(tinyId)->name == QStringLiteral("旧微型舞台")
+                  && tinyCore.findStage(tinyId)->shape == tinyShape,
+              "1×1 旧舞台未改形状时可改名");
+        CHECK(tinyCore.setStagePosition(tinyId, -125.5, 300.25)
+                  && tinyCore.findStage(tinyId)->x == -125.5
+                  && tinyCore.findStage(tinyId)->y == 300.25
+                  && tinyCore.findStage(tinyId)->shape == tinyShape,
+              "1×1 旧舞台未改形状时可移动");
+        CHECK(!tinyCore.canUndo() && tinyRuntime.isDirty(),
+              "1×1 旧舞台改名/移动直提交且不入撤销栈");
+        const QString tinyV8Path = dir.filePath(QStringLiteral("v8-tiny-stage.json"));
+        const SaveResult tinySaved = tinyRuntime.saveFile(tinyV8Path, tinyRuntime.fileData());
+        const LoadResult tinyReopened = JsonStore::load(tinyV8Path);
+        CHECK(tinySaved.ok && tinyReopened.ok()
+                  && tinyReopened.data.stages == tinyRuntime.fileData().stages,
+              "1×1 旧舞台另存 v8 后可重新打开且形状/名称/位置不变");
+    }
 }
 
 void testCorruptedFile(QTemporaryDir& dir)
@@ -1518,7 +1679,7 @@ void testCorruptedFile(QTemporaryDir& dir)
     CHECK(!arrayResult.ok() && arrayResult.error == LoadError::Parse, "根节点为数组返回 LoadError::Parse");
 }
 
-// 版本受理区间 [1, 7]——v8（未来版本）拒载；v1 存档（无 prepAreas
+// 版本受理区间 [1, 8]，旧档迁移到当前 v8，v9（未来版本）拒载；v1 存档（无 prepAreas
 // 节点）宽容迁移为空列表；v2 存档（prepAreas 元素无 color 键）宽容迁移为派生态；
 // v3 存档（无 paths 节点）宽容迁移为空路径列表；v4 存档（对象无道具字段）宽容
 // 缺省（仿 testParentGroupJson 的剥字段兼容模式）
@@ -1526,12 +1687,12 @@ void testVersionMismatch(QTemporaryDir& dir)
 {
     QJsonObject root = JsonStore::toJson(FileData::createDefault());
 
-    root[QStringLiteral("version")] = 8;
-    const QString futurePath = dir.filePath(QStringLiteral("v8.json"));
+    root[QStringLiteral("version")] = 9;
+    const QString futurePath = dir.filePath(QStringLiteral("v9.json"));
     writeTextFile(futurePath, QJsonDocument(root).toJson());
     const LoadResult futureResult = JsonStore::load(futurePath);
     CHECK(!futureResult.ok() && futureResult.error == LoadError::UnsupportedVersion,
-          "version=8（高于当前）返回 LoadError::UnsupportedVersion");
+          "version=9（高于当前）返回 LoadError::UnsupportedVersion");
 
     root[QStringLiteral("version")] = 0;
     const QString lowPath = dir.filePath(QStringLiteral("v0.json"));
@@ -1549,8 +1710,7 @@ void testVersionMismatch(QTemporaryDir& dir)
 
     // v1 存档迁移：真实构造一份无 prepAreas/paths 节点的 JSON（toJson 恒写这两个
     // 节点，须剥掉模拟 v1 存档）
-    QJsonObject v1 = JsonStore::toJson(makeSampleData());
-    v1[QStringLiteral("version")] = 1;
+    QJsonObject v1 = makeLegacyStageRoot(makeSampleData(), 1);
     v1.remove(QStringLiteral("prepAreas"));
     v1.remove(QStringLiteral("paths"));
     const QString v1Path = dir.filePath(QStringLiteral("v1-legacy.json"));
@@ -1567,8 +1727,7 @@ void testVersionMismatch(QTemporaryDir& dir)
 
     // v2 存档迁移：prepAreas 元素无 color 键（剥字段模式），加载成功且颜色均为
     // invalid（派生态，视觉零变化）；无 paths 节点 → 空列表
-    QJsonObject v2 = JsonStore::toJson(makeSampleData());
-    v2[QStringLiteral("version")] = 2;
+    QJsonObject v2 = makeLegacyStageRoot(makeSampleData(), 2);
     v2.remove(QStringLiteral("paths"));
     QJsonArray v2Areas = v2.value(QStringLiteral("prepAreas")).toArray();
     for (int i = 0; i < v2Areas.size(); ++i) {
@@ -1596,8 +1755,7 @@ void testVersionMismatch(QTemporaryDir& dir)
     }
 
     // v3 存档迁移：无 paths 节点（剥字段模式）→ 加载成功、空路径列表、其余不变
-    QJsonObject v3 = JsonStore::toJson(makeSampleData());
-    v3[QStringLiteral("version")] = 3;
+    QJsonObject v3 = makeLegacyStageRoot(makeSampleData(), 3);
     v3.remove(QStringLiteral("paths"));
     const QString v3Path = dir.filePath(QStringLiteral("v3-legacy.json"));
     writeTextFile(v3Path, QJsonDocument(v3).toJson());
@@ -1682,13 +1840,13 @@ void testMissingFile(QTemporaryDir& dir)
 void testInvalidStructure(QTemporaryDir& dir)
 {
     QJsonObject root = JsonStore::toJson(FileData::createDefault());
-    root.remove(QStringLiteral("stage"));
-    const QString path = dir.filePath(QStringLiteral("nostage.json"));
+    root.remove(QStringLiteral("stages"));
+    const QString path = dir.filePath(QStringLiteral("nostages.json"));
     writeTextFile(path, QJsonDocument(root).toJson());
 
     const LoadResult result = JsonStore::load(path);
     CHECK(!result.ok() && result.error == LoadError::InvalidData,
-          "缺少 stage 节点返回 LoadError::InvalidData（message：" + result.message + "）");
+          "缺少 stages 节点返回 LoadError::InvalidData（message：" + result.message + "）");
 }
 
 void testSettingsPersistence(QCoreApplication& app)
@@ -1800,7 +1958,7 @@ void testRuntimeData(QTemporaryDir& dir)
     CHECK(emissions == 3, "newFile 发出 fileDataChanged");
 }
 
-// 阶段6：dirty 跟踪——快照内容比较（撤销回已存内容 = 干净），
+// dirty 跟踪——快照内容比较（撤销回已存内容 = 干净），
 // dirtyChanged 只在状态翻转时发；newFile/openFile/saveFile 成功后干净
 void testDirtyTracking(QTemporaryDir& dir)
 {
@@ -1849,58 +2007,149 @@ void testDirtyTracking(QTemporaryDir& dir)
           "dirty：openFile 失败保持脏状态且不发信号");
 }
 
-// 阶段7：EditorCore::setStage 直改直提交语义——合法修改生效（commitFileData
-// 提交回数据层）、宽/深 ≤ 0 拒绝、无变更不提交、不产生撤销条目、undo 不影响
-// 舞台值（SetStageCommand 已随阶段7 移除，舞台不入撤销栈）
+// 多舞台设置：setStages/addStage/removeStage/findStage/setStageName/
+// setStagePosition/setStageShape 直改直提交；非法列表拒绝、至少保留一个、
+// 无变更不提交、dirty 置位、不产生撤销条目、undo 不影响舞台值
 void testStageSettings()
 {
-    const FileData original = makeSampleData(); // stage {1500, 900, 50}
+    const FileData defaults = FileData::createDefault();
+    CHECK(defaults.stages.size() == 1, "createDefault：至少一个舞台");
 
     RuntimeData runtime;
     EditorCore core(&runtime);
-    runtime.commitFileData(original);
-    const StageData current = runtime.fileData().stage;
-
     int emissions = 0;
     QObject::connect(&runtime, &RuntimeData::fileDataChanged, &runtime,
                      [&emissions] { ++emissions; });
 
-    // 无变更不提交
-    CHECK(!core.setStage(current), "setStage 无变更不提交（返回 false）");
-    CHECK(emissions == 0 && !core.canUndo(),
-          "setStage 无变更：不发 fileDataChanged、不动撤销栈");
+    const QList<StageData> initial = runtime.fileData().stages;
+    const QString id1 = initial.first().id;
+    CHECK(core.findStage(id1) != nullptr
+              && core.findStage(QStringLiteral("stage-999")) == nullptr,
+          "findStage 按 id 命中/未命中");
+    CHECK(!core.setStages(initial), "setStages 无变更不提交（返回 false）");
+    CHECK(!core.setStages(QList<StageData>()), "setStages 拒绝空列表");
 
-    // 非法尺寸拒绝
-    CHECK(!core.setStage(StageData { 0.0, 800.0, 0.0 }), "setStage 拒绝宽 ≤ 0");
-    CHECK(!core.setStage(StageData { 1200.0, -5.0, 0.0 }), "setStage 拒绝深 ≤ 0");
-    CHECK(runtime.fileData().stage == current && emissions == 0 && !core.canUndo(),
-          "setStage 非法尺寸：不改数据、不发信号、不动撤销栈");
+    QList<StageData> badShape = initial;
+    badShape[0].shape = rectangleShape(0.0, 800.0);
+    CHECK(!core.setStages(badShape), "setStages 拒绝零宽形状");
+    badShape = initial;
+    badShape[0].shape = rectangleShape(1200.0, 0.0);
+    CHECK(!core.setStages(badShape), "setStages 拒绝零深度形状");
+    CHECK(runtime.fileData().stages == initial && emissions == 0
+              && !core.canUndo() && !runtime.isDirty(),
+          "无变更/非法舞台列表：不改数据、不发信号、不弄脏、不动撤销栈");
 
-    // 合法修改生效：直改直提交，不入撤销栈
-    CHECK(core.setStage(StageData { 2400.0, 1800.0, -250.0 }), "setStage 合法修改生效");
-    CHECK(runtime.fileData().stage == StageData({ 2400.0, 1800.0, -250.0 }),
-          "setStage 提交回数据层");
-    CHECK(emissions == 1, "setStage 发出一次 fileDataChanged");
-    CHECK(!core.canUndo(), "setStage 不产生撤销条目（canUndo 不变）");
+    const QString id2 = core.addStage(-250.0, 125.0);
+    CHECK(id2 == QStringLiteral("stage-002"), "addStage 生成唯一递增 id");
+    const StageData* added = core.findStage(id2);
+    CHECK(added && added->name == QStringLiteral("舞台2")
+              && added->x == -250.0 && added->y == 125.0
+              && added->shape == rectangleShape(1200.0, 800.0),
+          "addStage 唯一命名、默认形状与落点正确");
+    CHECK(runtime.fileData().stages.size() == 2 && emissions == 1
+              && runtime.isDirty() && !core.canUndo(),
+          "addStage 直改提交并置 dirty，但不入撤销栈");
 
-    // centerOffset 任意 double（负值合法）
-    CHECK(core.setStage(StageData { 2400.0, 1800.0, -999.5 }), "setStage：centerOffset 负值合法");
-    CHECK(!core.canUndo(), "setStage 再次直改仍无撤销条目");
+    QList<StageData> duplicate = runtime.fileData().stages;
+    if (duplicate.size() == 2)
+        duplicate[1].id = id1;
+    CHECK(duplicate.size() == 2 && !core.setStages(duplicate),
+          "setStages 拒绝重复 id");
+    duplicate = runtime.fileData().stages;
+    if (duplicate.size() == 2)
+        duplicate[1].name = duplicate.first().name;
+    CHECK(duplicate.size() == 2 && !core.setStages(duplicate),
+          "setStages 拒绝重复 name");
 
-    // undo 不影响舞台值：对象命令入栈 → 改舞台 → undo 只撤对象
-    CHECK(core.createObject(ObjectType::Actor, QPointF(0.0, 0.0)), "setStage 测试：创建演员入撤销栈");
-    CHECK(core.canUndo(), "setStage 测试：对象命令可撤销");
-    CHECK(core.setStage(StageData { 3000.0, 2000.0, 10.0 }), "setStage 测试：入栈后再改舞台");
-    CHECK(core.undo(), "setStage 测试：undo 撤掉对象命令");
-    CHECK(runtime.fileData().objects.size() == original.objects.size(),
-          "setStage 测试：undo 移除新建对象（回到 original 的 2 个对象）");
-    CHECK(runtime.fileData().stage == StageData({ 3000.0, 2000.0, 10.0 }),
-          "setStage 测试：undo 不影响舞台值");
-    CHECK(!core.canUndo(), "setStage 测试：撤销后栈空（无舞台条目残留）");
+    CHECK(!core.setStageName(id2, QStringLiteral("   ")), "setStageName 拒绝空名");
+    CHECK(!core.setStageName(id2, QStringLiteral("舞台1")), "setStageName 拒绝重名");
+    CHECK(core.setStageName(id2, QStringLiteral("  副舞台  ")),
+          "setStageName 合法改名并 trim");
+    CHECK(core.findStage(id2)->name == QStringLiteral("副舞台"),
+          "setStageName 提交回数据层");
+    const int beforeNameNoChange = emissions;
+    CHECK(!core.setStageName(id2, QStringLiteral(" 副舞台 ")),
+          "setStageName trim 后无变更不提交");
+    CHECK(!core.setStageName(QStringLiteral("stage-999"), QStringLiteral("新舞台")),
+          "setStageName 不存在 id 拒绝");
+    CHECK(emissions == beforeNameNoChange && !core.canUndo(),
+          "setStageName 无变更/拒绝不发信号、不入撤销栈");
+
+    CHECK(core.setStagePosition(id2, -999.5, 250.0),
+          "setStagePosition 合法修改生效（负坐标允许）");
+    CHECK(core.findStage(id2)->x == -999.5 && core.findStage(id2)->y == 250.0,
+          "setStagePosition 提交回数据层");
+    const int beforePositionNoChange = emissions;
+    CHECK(!core.setStagePosition(id2, -999.5, 250.0),
+          "setStagePosition 无变更不提交");
+    CHECK(!core.setStagePosition(QStringLiteral("stage-999"), 0.0, 0.0),
+          "setStagePosition 不存在 id 拒绝");
+    CHECK(emissions == beforePositionNoChange && !core.canUndo(),
+          "setStagePosition 无变更/拒绝不发信号、不入撤销栈");
+
+    const PropShape circle { { { 50.0, 0.0 }, { -50.0, 0.0 } },
+                             { -180.0, -180.0 } };
+    CHECK(core.setStageShape(id2, circle), "setStageShape 修改为圆形生效");
+    CHECK(core.findStage(id2)->shape == circle, "setStageShape 提交回数据层");
+    const int beforeShapeNoChange = emissions;
+    CHECK(!core.setStageShape(id2, circle), "setStageShape 无变更不提交");
+    CHECK(!core.setStageShape(id2, PropShape { { { 0.0, 0.0 } }, { 0.0 } }),
+          "setStageShape 非法形状拒绝");
+    CHECK(!core.setStageShape(QStringLiteral("stage-999"), circle),
+          "setStageShape 不存在 id 拒绝");
+    CHECK(emissions == beforeShapeNoChange && !core.canUndo(),
+          "setStageShape 无变更/拒绝不发信号、不入撤销栈");
+
+    QList<StageData> resized = runtime.fileData().stages;
+    resized[0].shape = rectangleShape(2400.0, 1800.0);
+    CHECK(core.setStages(resized), "setStages 合法整体修改生效");
+    CHECK(runtime.fileData().stages == resized, "setStages 提交回数据层");
+    const int beforeListNoChange = emissions;
+    CHECK(!core.setStages(resized), "setStages 修改后再次提交同值不提交");
+    CHECK(emissions == beforeListNoChange && !core.canUndo(),
+          "setStages 同值不发信号、不入撤销栈");
+
+    const QString id3 = core.addStage(800.0, 900.0);
+    CHECK(id3 == QStringLiteral("stage-003")
+              && core.findStage(id3)->name == QStringLiteral("舞台2"),
+          "addStage 在既有改名后仍生成唯一 id/name");
+    QSet<QString> names;
+    bool uniqueNames = true;
+    for (const StageData& stage : runtime.fileData().stages) {
+        uniqueNames = uniqueNames && !names.contains(stage.name);
+        names.insert(stage.name);
+    }
+    CHECK(uniqueNames, "多舞台名称全局唯一");
+
+    CHECK(core.createObject(ObjectType::Actor, QPointF(0.0, 0.0)),
+          "多舞台测试：创建演员入撤销栈");
+    CHECK(core.canUndo(), "多舞台测试：对象命令可撤销");
+    CHECK(core.setStagePosition(id1, 3000.0, -10.0),
+          "多舞台测试：入栈后直改舞台位置");
+    const QList<StageData> afterDirectEdit = runtime.fileData().stages;
+    CHECK(core.undo(), "多舞台测试：undo 撤掉对象命令");
+    CHECK(runtime.fileData().objects.isEmpty(), "多舞台测试：undo 移除新建对象");
+    CHECK(runtime.fileData().stages == afterDirectEdit,
+          "多舞台测试：undo 不影响任何舞台值");
+    CHECK(runtime.isDirty() && !core.canUndo(),
+          "多舞台测试：undo 后舞台修改仍保持 dirty，且无舞台撤销条目");
+
+    CHECK(!core.removeStage(QStringLiteral("stage-999")), "removeStage 不存在 id 拒绝");
+    CHECK(core.removeStage(id3) && core.findStage(id3) == nullptr,
+          "removeStage 移除指定舞台");
+    CHECK(core.removeStage(id2) && runtime.fileData().stages.size() == 1,
+          "removeStage 可删除至仅剩一个舞台");
+    const int beforeLastRemove = emissions;
+    CHECK(!core.removeStage(id1), "removeStage 拒绝删除最后一个舞台");
+    CHECK(!core.setStages(QList<StageData>()), "仅剩一个舞台时 setStages 空列表仍拒绝");
+    CHECK(runtime.fileData().stages.size() == 1
+              && runtime.fileData().stages.first().id == id1
+              && emissions == beforeLastRemove,
+          "至少一个舞台：拒绝操作不改数据、不发信号");
 }
 
-// 阶段10：台下准备区——EditorCore::setPrepAreas/addPrepArea/removePrepArea
-// 与 setStage 同例的直改直提交语义：校验拒绝（宽高 ≤ 0、id/name 重复）、
+// 台下准备区——EditorCore::setPrepAreas/addPrepArea/removePrepArea
+// 与舞台设置同例的直改直提交语义：校验拒绝（宽高 ≤ 0、id/name 重复）、
 // 自动命名唯一递增、不入撤销栈、dirty 置位、undo 不影响准备区；
 // JsonStore 迁移与往返由 testVersionMismatch/testRoundTrip 覆盖
 void testPrepAreas()
@@ -1978,7 +2227,7 @@ void testPrepAreas()
     CHECK(!core.canUndo(), "setPrepAreas 不产生撤销条目（canUndo 不变）");
     CHECK(runtime.isDirty(), "准备区修改弄脏文件（dirty 置位）");
 
-    // ---- 颜色变更（阶段11）：仅改 color 也构成真实变更（operator== 含 color） ----
+    // ---- 仅改 color 也构成真实变更（operator== 含 color） ----
     QList<PrepAreaData> colored = runtime.fileData().prepAreas;
     colored[0].color = QColor(QStringLiteral("#123abc"));
     const int beforeColor = emissions;
@@ -1991,7 +2240,7 @@ void testPrepAreas()
               && !runtime.fileData().prepAreas.first().color.isValid(),
           "setPrepAreas 颜色改回 invalid（恢复派生态路径存在）");
 
-    // ---- 往返一致（阶段11）：显式色与派生态经 JSON 序列化/解析逐字段还原 ----
+    // ---- 显式色与派生态经 JSON 序列化/解析逐字段还原 ----
     QList<PrepAreaData> roundTrip = runtime.fileData().prepAreas;
     roundTrip[0].color = QColor(QStringLiteral("#d35400")); // prep-001 显式色
     roundTrip[1].color = QColor();                          // prep-002 派生态
@@ -2032,7 +2281,7 @@ void testPrepAreas()
     Q_UNUSED(id4);
 }
 
-// 阶段12：移动路径——JsonStore 宽容解析（非法 type/legAngles 长度）/ operator==
+// 移动路径——JsonStore 宽容解析（非法 type/legAngles 长度）/ operator==
 // 传导（dirty 判定）/ EditorCore 路径命令（类型切换/圆心角钳制/加点保形/拖点/
 // 删点合并/t 滑动保序/恢复直线/零存储默认态）/ 级联（改时刻重绑定、段内打帧丢弃、
 // 删帧相邻两段丢弃、删对象级联）与撤销恢复 / 插值弧长匀速数值断言
@@ -2324,13 +2573,12 @@ void testPaths()
     }
 }
 
-// 阶段13：舞台道具——ObjectData 道具字段（shape/scaleX/scaleY/standable）：
-// v5 往返逐字段（仅 type=prop 写入道具字段）/ v4 迁移宽容缺省 / 非法形状宽容
-// 回退默认矩形（<3 顶点/零长边/edgeAngles 长度不符）/ operator== 传导（漏字段
-// = dirty 失效）/ EditorCore::setPropScale/setPropStandable 命令快照与撤销
+// 舞台道具字段 shape/scaleX/scaleY/standable：当前 v8 逐字段往返，且仅 type=prop 写入；
+// v4 旧档迁移到当前 v8 时宽容缺省，非法形状回退默认矩形；
+// operator== 传导避免 dirty 失效，setPropScale/setPropStandable 覆盖命令快照与撤销。
 void testPropFields(QTemporaryDir& dir)
 {
-    // ---- v5 往返逐字段 + 仅 type=prop 写入 ----
+    // ---- 当前 v8 道具字段往返 + 仅 type=prop 写入 ----
     FileData data = FileData::createDefault();
     ObjectData actor;
     actor.id = QStringLiteral("actor-001");
@@ -2381,10 +2629,29 @@ void testPropFields(QTemporaryDir& dir)
               "演员对象不写道具字段");
     }
 
-    // ---- v4 迁移宽容缺省：道具对象无道具字段 → 全部缺省 ----
     {
-        QJsonObject root = JsonStore::toJson(FileData::createDefault());
-        root[QStringLiteral("version")] = 4;
+        FileData circleData = FileData::createDefault();
+        ObjectData circleProp;
+        circleProp.id = QStringLiteral("prop-circle");
+        circleProp.type = ObjectType::Prop;
+        circleProp.name = QStringLiteral("圆形道具");
+        circleProp.shape = PropShape { { { 50.0, 0.0 }, { -50.0, 0.0 } },
+                                       { -180.0, -180.0 } };
+        circleData.objects.append(circleProp);
+        const QString circlePath = dir.filePath(QStringLiteral("prop-circle.json"));
+        CHECK(JsonStore::save(circlePath, circleData).ok, "圆形道具存档保存成功");
+        const LoadResult circleLoaded = JsonStore::load(circlePath);
+        CHECK(circleLoaded.ok(), "圆形道具存档读回成功：" + circleLoaded.message);
+        CHECK(circleLoaded.ok() && circleLoaded.data.objects.size() == 1
+                  && circleLoaded.data.objects.first().shape == circleProp.shape,
+              "道具圆形（2 顶点 + 双 180° 弧边）JSON 往返逐字段一致");
+        CHECK(circleLoaded.ok() && circleLoaded.data == circleData,
+              "含圆形道具 FileData 整体往返一致");
+    }
+
+    // ---- v4 旧档迁移到当前 v8：道具字段缺失时全部采用缺省值 ----
+    {
+        QJsonObject root = makeLegacyStageRoot(FileData::createDefault(), 4);
         QJsonArray objects;
         QJsonObject legacyProp;
         legacyProp[QStringLiteral("id")] = QStringLiteral("prop-001");
@@ -2436,25 +2703,28 @@ void testPropFields(QTemporaryDir& dir)
             v[QStringLiteral("y")] = y;
             return QJsonValue(v);
         };
-        // <3 顶点
+        QJsonArray oneVertex { vertex(0.0, 0.0) };
+        QJsonArray singleAngle { 0.0 };
+        const LoadResult few = shapeJson(oneVertex, singleAngle);
+        CHECK(few.ok() && !few.data.objects.first().shape.has_value(),
+              "非法形状回退：<2 顶点 → 默认矩形");
+        // 2 顶点直边退化（圆形必须双弧边）
         QJsonArray twoVertices { vertex(0.0, 0.0), vertex(10.0, 0.0) };
         QJsonArray twoAngles { 0.0, 0.0 };
-        const LoadResult few = shapeJson(twoVertices, twoAngles);
-        CHECK(few.ok() && !few.data.objects.first().shape.has_value(),
-              "非法形状回退：<3 顶点 → 默认矩形");
+        const LoadResult twoLine = shapeJson(twoVertices, twoAngles);
+        CHECK(twoLine.ok() && !twoLine.data.objects.first().shape.has_value(),
+              "非法形状回退：2 顶点直边退化 → 默认矩形");
         // 零长边（相邻顶点间距 ≤ 1cm）
         QJsonArray zeroEdge { vertex(0.0, 0.0), vertex(0.5, 0.0), vertex(10.0, 10.0) };
         QJsonArray threeAngles { 0.0, 0.0, 0.0 };
         const LoadResult zeroLen = shapeJson(zeroEdge, threeAngles);
         CHECK(zeroLen.ok() && !zeroLen.data.objects.first().shape.has_value(),
               "非法形状回退：零长边 → 默认矩形");
-        // edgeAngles 长度不符
         QJsonArray tri { vertex(-50.0, -50.0), vertex(-50.0, 50.0), vertex(50.0, 0.0) };
         QJsonArray oneAngle { 0.0 };
         const LoadResult mismatch = shapeJson(tri, oneAngle);
         CHECK(mismatch.ok() && !mismatch.data.objects.first().shape.has_value(),
               "非法形状回退：edgeAngles 长度不符 → 默认矩形");
-        // 合法形状保留
         const LoadResult valid = shapeJson(tri, threeAngles);
         CHECK(valid.ok() && valid.data.objects.first().shape.has_value()
                   && valid.data.objects.first().shape->vertices.size() == 3,
@@ -2512,14 +2782,13 @@ void testPropFields(QTemporaryDir& dir)
     }
 }
 
-// 阶段13 任务2：形状编辑器——合围校验纯函数全分支（合法直线/合法弧边/圆形模板/
-// 顶点不足/零长边/直线边自交/弧边鼓出自交/共线退化）+ SetPropShapeCommand
-// （快照旧 shape/绕向归一/类型拒绝/undo）；编辑器交互由 InteractionSelfTest 覆盖
+// 形状编辑：合围校验覆盖合法直线/弧边/圆形、顶点不足、零长边、自交与共线退化；
+// SetPropShapeCommand 覆盖旧 shape 快照、绕向归一、类型拒绝和 undo。
+// 编辑器交互由 InteractionSelfTest 覆盖。
 void testShapeEditing()
 {
     using PathGeometry::validatePropShape;
 
-    // ---- 合法：默认矩形（直边） ----
     CHECK(validatePropShape(defaultPropShape()).valid, "合围校验：默认矩形合法");
 
     // ---- 合法：弧边（四顶点矩形一条边鼓出） ----
@@ -2537,7 +2806,6 @@ void testShapeEditing()
         CHECK(validatePropShape(circle).valid, "合围校验：圆形模板（2 顶点两弧边）合法");
     }
 
-    // ---- 非法：顶点不足 ----
     CHECK(!validatePropShape(PropShape { { { 0.0, 0.0 } }, { 0.0 } }).valid,
           "合围校验：顶点不足（1 个）");
     // 2 顶点但直边（退化：往返重合）
@@ -2622,7 +2890,6 @@ void testShapeEditing()
                   && normalized.edgeAngles == stored.edgeAngles,
               "setPropShape 绕向归一与 PathGeometry 实现一致");
 
-        // 类型拒绝
         CHECK(core.createObject(ObjectType::Actor, QPointF(0.0, 0.0)),
               "形状命令测试：创建演员");
         CHECK(!core.setPropShape(runtime.fileData().objects.last().id, ccwTri),
@@ -2639,10 +2906,9 @@ void testShapeEditing()
     }
 }
 
-// 阶段13 任务3：站立阻挡——PathGeometry::pathBlocked 纯函数全分支（屏风静态阻挡/
-// 道具阻挡/standable=true 不挡/演员不挡/移动道具扫掠命中/端点落入判定/弧线与矩形
-// 边相交而直线相离/相离不挡/自身排除）+ PathCommands 五类操作提交前拒绝（数据
-// 不变、不入撤销栈）+ 不溯及既往（障碍物后移入已有路径不改动已有路径）
+// 站立阻挡：pathBlocked 覆盖屏风、道具、移动障碍扫掠、端点落入、弧线相交、相离不挡、
+// standable=true、演员与自身排除；PathCommands 五类操作在提交前拒绝受阻编辑，
+// 保证数据不变且不入撤销栈；障碍物后移入已有路径时不溯及既往。
 void testBlocking()
 {
     // 场景：wallA 竖墙（屏风，(100,100) 旋转 90°，200×10 → x∈[95,105], y∈[0,200]）；
@@ -2827,12 +3093,10 @@ void testBlocking()
         core.undo(); // 清理哨兵
 }
 
-// 阶段13 修复（开发者实测漏洞）：位置变更类关键帧写入的阻挡校验——统一收口在
-// UpsertKeyframesCommand（拖拽/方向键/Inspector/打帧/粘贴关键帧全覆盖）：
-// 位置实际变化的条目计算受影响相邻段（更新帧取前后两段、插入劈段取劈出两段、
-// 首前末后仅一侧），逐段按实际路径扫掠判定；相交则整条命令回滚（数据不变、
-// 零撤销条目）；纯旋转/零位移跳过；已有 PathData 的段按弧线路径判定；
-// 多对象批量任一受阻整批拒绝
+// 位置变更类关键帧写入统一经 UpsertKeyframesCommand 做阻挡校验，覆盖拖拽、方向键、
+// Inspector、打帧和关键帧粘贴。逐段检查更新帧前后段、插入劈出的两段及首前末后单侧段；
+// 相交则数据不变且零撤销条目，纯旋转/零位移跳过，已有 PathData 按弧线判定，
+// 多对象任一受阻整批拒绝。
 void testTransformBlocking()
 {
     // 场景：竖墙屏风（200,100）旋转 90°，100×10 → x∈[195,205], y∈[50,150]；
@@ -2866,7 +3130,6 @@ void testTransformBlocking()
           "修复：被拒后数据不变");
     CHECK(!core.canUndo(), "修复：被拒零撤销条目");
 
-    // ---- 合法移动不受影响 ----
     CHECK(core.setTransformsAtCursor(
               { { QStringLiteral("actor-001"), { 150.0, 300.0, 0.0 } } },
               [] { return true; }),
@@ -2932,7 +3195,7 @@ void testTransformBlocking()
 
     // ---- 已有 PathData 的弧线段：端点改动按弧线路径判定（直线不穿弧线穿） ----
     {
-        // 手搭弧线路径（grandfather 直改数据）：段 1→3，θ=-170°（下鼓大弧）；
+        // 直改数据搭弧线路径：段 1→3，θ=-170°（下鼓大弧）；
         // 道具在 (200, 380)（不可站立，x∈[150,250], y∈[330,430]）；弦 y=300 不穿、
         // 弧顶点 y≈391 穿
         core.createObject(ObjectType::Prop, QPointF(200.0, 380.0));
@@ -2988,7 +3251,7 @@ void testTransformBlocking()
         core.undo(); // 清理哨兵
 }
 
-// 阶段8：AppSettings 最近使用列表（MRU）语义 + RuntimeData 记录时机。
+// AppSettings 最近使用列表（MRU）语义 + RuntimeData 记录时机。
 // MRU 哨兵在用例开头/结尾清理，避免残留影响下次运行
 void testRecentFiles(QTemporaryDir& dir)
 {
@@ -3094,10 +3357,10 @@ int verifySettings()
 
 } // namespace
 
-// 阶段14：资源库 Schema v6 / ResourceFiles 文件辅助 / EditorCore 资源命令与选中仲裁
+// 资源库（v6 引入）：ResourceFiles 文件辅助、EditorCore 资源命令与选中仲裁。
 void testResources(QTemporaryDir& dir)
 {
-    // ---- 默认空资源库 + v6 往返 ----
+    // ---- 默认空资源库 + 当前 v8 往返 ----
     CHECK(FileData::createDefault().resources.isEmpty(), "阶段14：默认资源库为空");
 
     FileData data = FileData::createDefault();
@@ -3124,9 +3387,8 @@ void testResources(QTemporaryDir& dir)
           "阶段14：ResourceData 逐字段往返一致");
     CHECK(resourceLoaded.data == data, "阶段14：含资源库 FileData 整体一致");
 
-    // ---- v5 迁移：无 resources 节点 → 空列表 ----
-    QJsonObject legacyRoot = JsonStore::toJson(FileData::createDefault());
-    legacyRoot[QStringLiteral("version")] = 5;
+    // ---- v5 旧档迁移到当前 v8：无 resources 节点 → 空列表 ----
+    QJsonObject legacyRoot = makeLegacyStageRoot(FileData::createDefault(), 5);
     legacyRoot.remove(QStringLiteral("resources"));
     const QString legacyPath = dir.filePath(QStringLiteral("stage14-v5-legacy.json"));
     writeTextFile(legacyPath, QJsonDocument(legacyRoot).toJson());
@@ -3386,8 +3648,7 @@ void testAudioTimeline(QTemporaryDir& dir)
               .value(QStringLiteral("audioTracks")).isArray(),
           "音频：v7 恒写 audioTracks 数组");
 
-    QJsonObject legacyRoot = defaultRoot;
-    legacyRoot[QStringLiteral("version")] = 6;
+    QJsonObject legacyRoot = makeLegacyStageRoot(FileData::createDefault(), 6);
     QJsonObject legacyTimeline = legacyRoot.value(QStringLiteral("timeline")).toObject();
     legacyTimeline.remove(QStringLiteral("audioTracks"));
     legacyRoot[QStringLiteral("timeline")] = legacyTimeline;
@@ -3396,7 +3657,7 @@ void testAudioTimeline(QTemporaryDir& dir)
     const LoadResult legacy = JsonStore::load(legacyPath);
     CHECK(legacy.ok() && legacy.data.timeline.audioTracks.isEmpty()
               && legacy.data.version == kFileDataVersion,
-          "音频：v6 缺 audioTracks 迁移为空并升至 v7");
+          "音频：v6 缺 audioTracks 迁移为空并升至当前版本");
 
     RuntimeData runtime;
     EditorCore core(&runtime);
@@ -3557,6 +3818,7 @@ int main(int argc, char* argv[])
     }
 
     testRoundTrip(dir);
+    testMultiStageJson(dir);
     testParentGroupJson(dir);
     testCorruptedFile(dir);
     testVersionMismatch(dir);

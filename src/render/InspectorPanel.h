@@ -1,18 +1,12 @@
 #pragma once
 
-// Inspector 属性面板：单选显示表单（演员：角色名/位置/朝向/颜色；
-// 屏风：额外有大小；空对象：只有名称），修改立即生效（数值框提交即走命令 →
-// fileDataChanged → 场景重建体现）；多选或无选中时清空表单；重名拒绝并提示。
-// 阶段5：位置/朝向字段显示 TimelinePlayer 当前时刻插值结果（显示值与数据值分离，
-// 游标移动随 currentTimeChanged 刷新）；提交走需求第 20 条打帧流程。
-// 阶段12：路径页（第五页）——双帧态点选白线进入（EditorCore::activePath 非空
-// 优先于对象表单）：名称（派生只读 <对象名>_<起>s至<止>s）、连线类型下拉、
-// 圆心角行（无路径点 1 行 / 有路径点 N+1 行，结构不变不重建防输入抖动）、
-// 选中路径点 t 行（弧长百分比）、只读段时长/弧长显示；一切提交走命令入撤销栈。
-// 道具页（第六页）：名称/位置/朝向/颜色 + scaleX/scaleY（倍数制，步进 0.1、
-// 范围 0.1~100）+ xy 绑定切换（切换不改值；绑定后一方改动另一方同步增减
-// 同一增量）+ 可供站立复选框 + 编辑形状按钮（打开模态形状编辑器，确定后
-// 提交一条命令）+ 只读实际尺寸（宽×深 cm，随 scale/shape 刷新）；一切提交走命令。
+// Inspector：演员/屏风/道具编辑名称、位置、朝向和颜色，屏风另含大小，空对象仅名称；
+// 多选/无选中显示占位，空名/重名拒绝并回显。位置/朝向回显 TimelinePlayer 当前时刻
+// 插值，提交按游标处关键帧规则走命令。
+// 路径选中优先于对象表单：编辑连线类型、逐段圆心角和选中点弧长比例 t，显示派生
+// 名称及段时长/弧长；圆心角行仅在段或行数变化时重建，避免输入抖动。
+// 道具另含 0.1~100 倍缩放（步进 0.1）、X/Y 同增量绑定、站立开关、ShapeEditDialog
+// 和只读实际尺寸；形状确定后提交一条命令。资源选中优先显示图片缓存预览或音频试听。
 
 #include <QWidget>
 
@@ -45,18 +39,18 @@ private:
     void commitSize();       // 屏风大小
     void pickColor();        // 色块按钮 + QColorDialog
 
-    // ---- 阶段12：路径页 ----
+    // ---- 路径页 ----
     void refreshPathPage();  // 按 activePath 回显（名称/类型/圆心角行/t/段时长弧长）
     void rebuildPathAngleRows(int legCount); // 结构变化才重建圆心角行（防输入抖动）
     void commitPathType(int index);          // 连线下拉：直线/弧线
     void commitPathPointT();                 // 选中路径点 t 提交（滑动重定位）
-    // ---- 阶段13：道具页 ----
+    // ---- 道具页 ----
     void commitPropScale();    // scaleX/scaleY 提交（绑定时另一方同步增减同一增量）
     void commitPropStandable(); // 可供站立开关提交
     void editPropShape();      // 编辑形状：模态编辑器 → 确定一条命令入撤销栈
     double propShapeWidth(const ObjectData& object) const;  // 未缩放形状包围盒宽
     double propShapeDepth(const ObjectData& object) const;  // 未缩放形状包围盒深
-    // ---- 阶段14：资源页 ----
+    // ---- 资源页 ----
     void refreshResourcePage();   // 资源信息/预览（图片按 id+路径缓存，音频交播放器）
     void commitResourceName();    // 别名编辑：空名/重名拒绝并恢复
     void updateAudioControls();   // 播放器状态/位置/时长 → 按钮与文本（轻量）
@@ -90,7 +84,7 @@ private:
     // 空对象表单（纯组织节点：只有名称）
     QLineEdit* m_groupName = nullptr;
 
-    // 路径页（阶段12）
+    // 路径页
     QWidget* m_pathPage = nullptr;
     QLineEdit* m_pathName = nullptr;          // pathNameEdit（派生只读）
     QComboBox* m_pathType = nullptr;          // pathTypeCombo（直线/弧线）
@@ -104,7 +98,7 @@ private:
     bool m_pathAngleSegmentValid = false;
     int m_pathAngleLegCount = -1;
 
-    // 道具页（阶段13）
+    // 道具页
     QWidget* m_propPage = nullptr;
     QLineEdit* m_propName = nullptr;              // propNameEdit
     QDoubleSpinBox* m_propX = nullptr;            // propXSpin
@@ -118,7 +112,7 @@ private:
     QPushButton* m_propEditShape = nullptr;       // propEditShapeButton（打开形状编辑器）
     QLabel* m_propActualSize = nullptr;           // propActualSizeLabel（只读实际尺寸）
 
-    // 资源页（阶段14，第七页 index 6）
+    // 资源页
     QWidget* m_resourcePage = nullptr;
     QLineEdit* m_resourceName = nullptr;          // resourceNameEdit（可编辑别名）
     QLabel* m_resourceType = nullptr;             // resourceTypeLabel

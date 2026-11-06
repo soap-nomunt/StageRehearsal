@@ -125,7 +125,7 @@ void RemoveObjectsCommand::apply(FileData& data)
             if (cascade.contains(data.objects.at(i).id))
                 m_removed.append(qMakePair(i, data.objects.at(i)));
         }
-        m_oldPaths = data.paths; // 阶段12：路径级联删除的快照（整条列表）
+        m_oldPaths = data.paths; // 整条路径列表快照，覆盖级联删除
         m_captured = true;
     }
     QSet<QString> removedIds;
@@ -135,7 +135,7 @@ void RemoveObjectsCommand::apply(FileData& data)
         if (removedIds.contains(data.objects.at(i).id))
             data.objects.removeAt(i);
     }
-    // 阶段12 级联：被删对象（含级联后代）的全部 PathData 一并删除（redo 重放幂等）
+    // 被删对象（含后代）的全部 PathData 一并删除，redo 重放幂等。
     for (int i = data.paths.size() - 1; i >= 0; --i) {
         if (removedIds.contains(data.paths.at(i).objectId))
             data.paths.removeAt(i);
@@ -147,7 +147,7 @@ void RemoveObjectsCommand::revert(FileData& data)
     // m_removed 按下标升序记录，顺序插回即还原原始排列
     for (const QPair<int, ObjectData>& entry : m_removed)
         data.objects.insert(qMin(entry.first, data.objects.size()), entry.second);
-    data.paths = m_oldPaths; // 阶段12：路径级联一并还原
+    data.paths = m_oldPaths; // 级联路径一并还原
 }
 
 // ---- ReparentObjectsCommand ----
@@ -318,7 +318,7 @@ void SetScreenSizeCommand::revert(FileData& data)
         object->size = m_oldSize;
 }
 
-// ---- SetPropScaleCommand / SetPropStandableCommand（阶段13，仅道具） ----
+// ---- SetPropScaleCommand / SetPropStandableCommand ----
 
 SetPropScaleCommand::SetPropScaleCommand(QString id, double scaleX, double scaleY)
     : m_id(std::move(id))
@@ -373,7 +373,7 @@ void SetPropStandableCommand::revert(FileData& data)
         object->standable = m_oldStandable;
 }
 
-// ---- SetPropShapeCommand（阶段13 任务2）----
+// ---- SetPropShapeCommand ----
 
 SetPropShapeCommand::SetPropShapeCommand(QString id, PropShape shape)
     : m_id(std::move(id))

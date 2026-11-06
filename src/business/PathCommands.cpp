@@ -29,10 +29,9 @@ QList<QPointF> currentPolyline(const FileData& data, const QString& objectId, do
     return { fromPos, toPos };
 }
 
-// 阶段13 任务3 阻挡校验（提交前调用，true = 拒绝编辑）：编辑后的段路径与障碍物
-// 扫掠相交判定（PathGeometry::pathBlocked 同一采样实现）；newPath = nullptr 表示
-// 编辑后回退为直线（无 PathData）。段帧缺失不在此校验（原有逻辑各自兜底）。
-// 不溯及既往：只约束本次编辑，已有路径不动。
+// 提交前阻挡校验：true = 编辑后的段路径与障碍物扫掠相交，拒绝编辑。
+// newPath = nullptr 表示回退为无 PathData 的默认直线；段帧缺失由各命令自行兜底。
+// 只约束本次编辑，不主动修改既有路径。
 bool segmentBlockedAfter(const FileData& data, const QString& objectId, double from,
                          double to, const PathData* newPath)
 {
@@ -90,7 +89,7 @@ void SetPathTypeCommand::apply(FileData& data)
     }
     const int index = pathIndexAt(data, m_objectId, m_from, m_to);
 
-    // 先在副本上算出编辑后条目（nextEntry）；nullEntry = 编辑后无条目（直线）
+    // 先构造编辑后条目；hasEntry=false 表示回退为无 PathData 的默认直线。
     PathData nextEntry;
     bool hasEntry = true;
     if (m_type == PathType::Arc) {
@@ -122,7 +121,7 @@ void SetPathTypeCommand::apply(FileData& data)
         if (nextEntry.points.isEmpty())
             hasEntry = false; // 零存储默认态：直线且无路径点 → 条目移除
     }
-    // 阶段13 任务3：提交前阻挡校验（相交 → 拒绝，数据不变不入栈）
+    // 提交前阻挡校验（相交 → 拒绝，数据不变不入栈）
     if (segmentBlockedAfter(data, m_objectId, m_from, m_to,
                             hasEntry ? &nextEntry : nullptr))
         return;
@@ -164,7 +163,7 @@ void SetPathLegAngleCommand::apply(FileData& data)
         return; // 段/段下标不存在：无变更
     PathData nextEntry = *path;
     nextEntry.legAngles[m_legIndex] = m_angleDeg;
-    // 阶段13 任务3：提交前阻挡校验
+    // 提交前阻挡校验
     if (segmentBlockedAfter(data, m_objectId, m_from, m_to, &nextEntry))
         return;
     data.paths[pathIndexAt(data, m_objectId, m_from, m_to)] = nextEntry;
@@ -256,7 +255,7 @@ void AddPathPointCommand::apply(FileData& data)
     working.legAngles[legIndex] = legRatio * oldAngle;         // θ₁ = f·θ
     working.legAngles.insert(legIndex + 1, (1.0 - legRatio) * oldAngle); // θ₂ = (1−f)·θ
 
-    // 阶段13 任务3：提交前阻挡校验（相交 → 拒绝）
+    // 提交前阻挡校验（相交 → 拒绝）
     if (segmentBlockedAfter(data, m_objectId, m_from, m_to, &working))
         return;
 
@@ -295,7 +294,7 @@ void MovePathPointCommand::apply(FileData& data)
         return; // 路径/点不存在：无变更
     PathData nextEntry = *path;
     nextEntry.points[m_pointIndex] = PathPoint { m_scenePos.x(), m_scenePos.y() };
-    // 阶段13 任务3：提交前阻挡校验（拖点落入禁区 → 拒绝，StageView 回弹）
+    // 提交前阻挡校验（拖点落入禁区 → 拒绝，StageView 回弹）
     if (segmentBlockedAfter(data, m_objectId, m_from, m_to, &nextEntry))
         return;
     data.paths[pathIndexAt(data, m_objectId, m_from, m_to)] = nextEntry;
@@ -388,7 +387,7 @@ void SetPathPointTCommand::apply(FileData& data)
         polyline, PathGeometry::cumulativeLengths(polyline), clamped);
     PathData nextEntry = *path;
     nextEntry.points[m_pointIndex] = PathPoint { pos.x(), pos.y() };
-    // 阶段13 任务3：提交前阻挡校验
+    // 提交前阻挡校验
     if (segmentBlockedAfter(data, m_objectId, m_from, m_to, &nextEntry))
         return;
     data.paths[pathIndexAt(data, m_objectId, m_from, m_to)] = nextEntry;

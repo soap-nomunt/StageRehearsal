@@ -1,8 +1,7 @@
 #pragma once
 
-// 打帧询问弹窗（需求第 20 条，渲染层实现；业务层 EditorCore 只在需要询问时
-// 经 KeyframeConfirmCallback 调到这里）。含"不再提示"勾选：勾选且选"是"时
-// 写入 AppSettings::setKeyframePromptSuppressed(true)，之后业务层直接打帧不再询问。
+// 打帧询问弹窗：EditorCore 需要询问时经 KeyframeConfirmCallback 调用。
+// 勾选"不再提示"且选"是"时写入 AppSettings，之后直接打帧不再询问。
 
 #include "data/AppSettings.h"
 

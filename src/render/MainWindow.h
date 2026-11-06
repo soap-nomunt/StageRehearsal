@@ -25,10 +25,10 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override = default;
 
-    // 验收辅助（正常启动不触发）：截取主视口（默认 1:50 与适配舞台各一张）后退出
+    // 自测辅助（正常启动不触发）：截取默认 1:50 与适配内容的主视口等图像后退出
     void dumpScreenshotForSelfTest(const QString& path);
 
-    // ---- 文件流程（阶段6）：路径明确的可自测核心，菜单动作只是取路径的薄壳 ----
+    // ---- 文件流程：菜单动作只取路径，核心函数可直接自测 ----
     enum class UnsavedChoice { Save, Discard, Cancel };
 
     bool saveToPath(const QString& path);   // 保存到指定路径；失败弹错误提示
@@ -39,7 +39,7 @@ public:
     // 选"保存"走保存流程（含无路径转另存为），保存失败或取消返回 false
     bool maybeCloseOrContinue();
 
-    // 启动页循环（启动与"关闭项目"共用）：新建/空项目（重置为默认空舞台）/
+    // 启动页循环（启动与"关闭项目"共用）：新建/空项目（重置为默认空项目）/
     // 打开成功返回 true；启动页被取消（Esc/关闭）返回 false = 退出程序
     bool runStartDialogLoop();
 
@@ -57,8 +57,7 @@ private:
     bool chooseProjectArchivePath(QString& path);
     void closeProject();      // 文件菜单"关闭项目"：过门卫 → 隐藏主窗口回启动页
     void saveWindowLayout();  // 布局落盘（closeEvent 与关闭项目的退出路径共用）
-    // 统一设置窗口（阶段7）：菜单栏顶层"设置"项直达（舞台/偏好两个旧入口已并入），
-    // 打开定位"舞台"分类
+    // 统一设置窗口：菜单栏顶层"设置"项直达并定位"舞台"分类
     SettingsWindow* ensureSettingsWindow(); // 懒创建
     void openSettings();
     RuntimeData* m_runtimeData = nullptr;

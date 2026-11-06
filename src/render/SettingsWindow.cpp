@@ -2,6 +2,8 @@
 
 #include "PrepAreaCanvas.h"
 #include "business/EditorCore.h"
+#include "business/PathGeometry.h"
+#include "dialogs/ShapeEditDialog.h"
 #include "data/AppSettings.h"
 #include "data/RuntimeData.h"
 
@@ -27,8 +29,7 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
     , m_editorCore(editorCore)
 {
     setWindowTitle(QStringLiteral("设置"));
-    // 阶段11 双侧布局：左画布（弹性）+ 右 Inspector（固定 340px）；实测 1120×720
-    // 下画布完整可见且 Inspector 行不裁切（截图复核，阶段10 教训：过窄会把画布压扁）
+    // 左侧弹性画布 + 右侧固定宽 Inspector；最小尺寸避免画布和属性行被过度压缩。
     resize(1120, 720);
     setMinimumSize(960, 620);
 
@@ -43,8 +44,7 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
     m_searchEdit->setClearButtonEnabled(true);
     rootLayout->addWidget(m_searchEdit);
 
-    // 主体：左分类导航（固定宽度）+ 右设置分页。选 QHBoxLayout 而非 QSplitter：
-    // 设置项仅 7 行，无需用户拖拽分栏，固定宽度导航更贴近 VSCode 设置页观感
+    // 固定宽度分类导航 + 设置分页，无需引入可拖拽分栏。
     auto* bodyLayout = new QHBoxLayout;
     bodyLayout->setSpacing(12);
     rootLayout->addLayout(bodyLayout, 1);
@@ -80,11 +80,9 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
 
     AppSettings& settings = m_runtimeData->settings();
 
-    // ---- 舞台分类（宽/深/中心点偏移 = 文件数据；舞台颜色 = 软件自身设置） ----
-    // 阶段11 双侧布局：左列"舞台与准备区"方块编辑器（PrepAreaCanvas，弹性吃剩余
-    // 空间），右列固定宽 Inspector（选中对象标题 + 属性页栈）。方块编辑器是哑控件：
-    // 信号 → EditorCore add/remove/setPrepAreas 直改直提交（同 setStage 先例，
-    // 不入撤销栈）；fileDataChanged 时回喂内容（refreshStageControls）
+    // ---- 舞台分类（多舞台名称/位置/形状与准备区 = 文件数据；颜色 = 软件自身设置） ----
+    // 左列 PrepAreaCanvas + 右列选中对象属性页。画布不持业务层指针，信号由
+    // SettingsWindow 转为 EditorCore 直接提交；fileDataChanged 回喂内容与属性。
     auto* splitContainer = new QWidget(this);
     auto* splitLayout = new QHBoxLayout(splitContainer);
     splitLayout->setContentsMargins(0, 0, 0, 0);
@@ -100,7 +98,7 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
     m_prepCanvas = new PrepAreaCanvas(&m_runtimeData->settings(), this);
     QWidget* canvasRow = createRow(leftColumn, QStringLiteral("舞台与准备区"),
                                    QStringLiteral("点击方块在右侧编辑属性；左键拖拽调整位置，"
-                                                  "右键拖拽平移画布；右键空白新建准备区。"),
+                                                   "右键拖拽平移画布；右键空白新建舞台或准备区。"),
                                    m_prepCanvas);
     // 画布行吃掉左列多余纵向空间（保持固有高度则画布太小不便拖拽）
     canvasRow->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
@@ -145,25 +143,27 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
     m_stagePropsPage = makeInspectorPage(QStringLiteral("stagePropsPage"), stagePropsLayout);
     m_prepPropsPage = makeInspectorPage(QStringLiteral("prepPropsPage"), prepPropsLayout);
 
-    // -- 舞台属性页：宽/深/中心点偏移/颜色（原 4 行整体迁入） --
-    m_widthSpin = makeStageSpin(1.0, 100000.0, QStringLiteral("stageWidthSpin"));
-    createRow(stagePropsLayout, QStringLiteral("舞台：宽度"),
-              QStringLiteral("舞台左右方向的总宽度，单位 cm，取值 1～100000。"
-                             "回车或失焦后生效并立即刷新视口。"
-                             "舞台尺寸随存档保存（文件数据），不进入撤销历史。"),
-              m_widthSpin);
+    m_stageNameEdit = new QLineEdit(this);
+    m_stageNameEdit->setObjectName(QStringLiteral("stageNameEdit"));
+    m_stageNameEdit->setFixedWidth(200);
+    createRow(stagePropsLayout, QStringLiteral("舞台：名称"),
+              QStringLiteral("当前舞台的名称，非空且不得与其他舞台重名。回车或失焦后生效。"),
+              m_stageNameEdit);
 
-    m_depthSpin = makeStageSpin(1.0, 100000.0, QStringLiteral("stageDepthSpin"));
-    createRow(stagePropsLayout, QStringLiteral("舞台：深度"),
-              QStringLiteral("舞台纵深方向（里外）的总深度，单位 cm，取值 1～100000。"
-                             "回车或失焦后生效。"),
-              m_depthSpin);
+    m_stageXSpin = makeStageSpin(-100000.0, 100000.0, QStringLiteral("stageXSpin"));
+    createRow(stagePropsLayout, QStringLiteral("舞台：X"),
+              QStringLiteral("当前舞台形状原点的场景绝对 X 坐标，单位 cm。"), m_stageXSpin);
 
-    m_offsetSpin = makeStageSpin(-100000.0, 100000.0, QStringLiteral("stageOffsetSpin"));
-    createRow(stagePropsLayout, QStringLiteral("舞台：中心点偏移"),
-              QStringLiteral("舞台左右对称中心相对原点（舞台最里边中点）的水平偏移，"
-                             "单位 cm，可取负值，取值 -100000～100000。回车或失焦后生效。"),
-              m_offsetSpin);
+    m_stageYSpin = makeStageSpin(-100000.0, 100000.0, QStringLiteral("stageYSpin"));
+    createRow(stagePropsLayout, QStringLiteral("舞台：Y"),
+              QStringLiteral("当前舞台形状原点的场景绝对 Y 坐标，单位 cm。"), m_stageYSpin);
+
+    m_stageShapeButton = new QPushButton(QStringLiteral("编辑形状…"), this);
+    m_stageShapeButton->setObjectName(QStringLiteral("stageShapeButton"));
+    m_stageShapeButton->setFixedSize(200, 28);
+    createRow(stagePropsLayout, QStringLiteral("舞台：形状"),
+              QStringLiteral("使用与舞台道具相同的形状编辑器调整顶点、弧边和基础形状。"),
+              m_stageShapeButton);
 
     // 舞台颜色：色块按钮弹 QColorDialog（Qt 弹窗而非原生，便于自测驱动）；
     // 选中立写 AppSettings 并发 stageColorChanged 供主窗口重绘
@@ -184,7 +184,7 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
         emit stageColorChanged();
     });
     createRow(stagePropsLayout, QStringLiteral("舞台：颜色"),
-              QStringLiteral("舞台矩形在画布上的填充色。这是软件自身设置，不随存档保存、"
+              QStringLiteral("所有舞台在画布上的填充色。这是软件自身设置，不随存档保存、"
                              "不影响文件的未保存状态；点击色块选择后立即生效并持久化。"),
               m_colorButton);
 
@@ -216,15 +216,15 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
                              "回车或失焦后生效。"),
               m_prepHeightSpin);
 
-    // 准备区颜色（阶段11）：color 无效 = 派生态（跟随舞台色派生，存档存空串）；
-    // 色块按钮弹 QColorDialog 指定独立色，组装列表走 setPrepAreas 直改直提交
+    // color 无效表示跟随舞台色派生；色块指定独立色后随 FileData 直接提交。
     m_prepColorButton = new QPushButton(this);
     m_prepColorButton->setObjectName(QStringLiteral("prepColorButton"));
     m_prepColorButton->setFixedSize(200, 28);
     updatePrepColorSwatch();
     connect(m_prepColorButton, &QPushButton::clicked, this, [this] {
         const QString selectedId = m_prepCanvas->selectedBlockId();
-        const PrepAreaData* area = m_editorCore->findPrepArea(selectedId); // 舞台方块 → nullptr
+        const PrepAreaData* area =
+            m_editorCore->findPrepArea(PrepAreaCanvas::idFromKey(selectedId));
         if (!area)
             return;
         // 派生态以派生色（与渲染回退同式）为对话框起点，选中原样色即"钉死"为独立色
@@ -236,12 +236,12 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
             return;
         QList<PrepAreaData> next = m_runtimeData->fileData().prepAreas;
         for (PrepAreaData& entry : next) {
-            if (entry.id == selectedId) {
+            if (entry.id == PrepAreaCanvas::idFromKey(selectedId)) {
                 entry.color = chosen;
                 break;
             }
         }
-        // 直改直提交、不入撤销栈（同 setStage 先例）；fileDataChanged 回显+回喂画布
+        // 直改直提交、不入撤销栈；fileDataChanged 回显+回喂画布
         m_editorCore->setPrepAreas(next);
     });
     createRow(prepPropsLayout, QStringLiteral("准备区：颜色"),
@@ -321,12 +321,14 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
               m_keyframePromptCheck);
 
     // 数值行：editingFinished（回车/失焦）才提交，一次连续调节不产生一串提交
-    connect(m_widthSpin, &QAbstractSpinBox::editingFinished,
+    connect(m_stageXSpin, &QAbstractSpinBox::editingFinished,
             this, &SettingsWindow::commitStageSpins);
-    connect(m_depthSpin, &QAbstractSpinBox::editingFinished,
+    connect(m_stageYSpin, &QAbstractSpinBox::editingFinished,
             this, &SettingsWindow::commitStageSpins);
-    connect(m_offsetSpin, &QAbstractSpinBox::editingFinished,
-            this, &SettingsWindow::commitStageSpins);
+    connect(m_stageNameEdit, &QLineEdit::editingFinished,
+            this, &SettingsWindow::commitStageName);
+    connect(m_stageShapeButton, &QPushButton::clicked,
+            this, &SettingsWindow::editStageShape);
     connect(m_prepXSpin, &QAbstractSpinBox::editingFinished,
             this, &SettingsWindow::commitPrepSpins);
     connect(m_prepYSpin, &QAbstractSpinBox::editingFinished,
@@ -336,13 +338,23 @@ SettingsWindow::SettingsWindow(RuntimeData* runtimeData, EditorCore* editorCore,
     connect(m_prepHeightSpin, &QAbstractSpinBox::editingFinished,
             this, &SettingsWindow::commitPrepSpins);
 
-    // 方块编辑器信号 → EditorCore（画布不持业务层指针）：
-    // 新建后自动选中新准备区（属性行随即回显）；移动/删除组装列表直改直提交
+    connect(m_prepCanvas, &PrepAreaCanvas::stageAddRequested, this,
+            [this](double x, double y) {
+                const QString newId = m_editorCore->addStage(x, y);
+                if (!newId.isEmpty())
+                    m_prepCanvas->setSelectedId(PrepAreaCanvas::stageKey(newId));
+            });
+    connect(m_prepCanvas, &PrepAreaCanvas::stageRemoveRequested, this,
+            [this](const QString& id) { m_editorCore->removeStage(id); });
+    connect(m_prepCanvas, &PrepAreaCanvas::stageMoveRequested, this,
+            [this](const QString& id, double x, double y) {
+                m_editorCore->setStagePosition(id, x, y);
+            });
     connect(m_prepCanvas, &PrepAreaCanvas::prepAreaAddRequested, this,
             [this](double x, double y) {
                 const QString newId = m_editorCore->addPrepArea(x, y);
                 if (!newId.isEmpty())
-                    m_prepCanvas->setSelectedId(newId);
+                    m_prepCanvas->setSelectedId(PrepAreaCanvas::prepKey(newId));
             });
     connect(m_prepCanvas, &PrepAreaCanvas::prepAreaRemoveRequested, this,
             [this](const QString& id) { m_editorCore->removePrepArea(id); });
@@ -439,59 +451,74 @@ QDoubleSpinBox* SettingsWindow::makeStageSpin(double minimum, double maximum,
 
 void SettingsWindow::commitStageSpins()
 {
-    const StageData current = m_runtimeData->fileData().stage;
-    const StageData edited { m_widthSpin->value(), m_depthSpin->value(),
-                             m_offsetSpin->value() };
-    if (edited == current)
-        return; // 回车/失焦但未改值：不打扰数据层
-    // 直改直提交、不入撤销栈；spin 下限 1.0 使非法尺寸到不了业务层
-    // （业务层仍做防御性拒绝，由 DataLayerSelfTest 覆盖）
-    m_editorCore->setStage(edited);
+    const QString key = m_prepCanvas->selectedBlockId();
+    if (!PrepAreaCanvas::isStageKey(key))
+        return;
+    if (!m_editorCore->setStagePosition(PrepAreaCanvas::idFromKey(key),
+                                        m_stageXSpin->value(), m_stageYSpin->value()))
+        updatePrepInspector();
+}
+
+void SettingsWindow::commitStageName()
+{
+    const QString key = m_prepCanvas->selectedBlockId();
+    if (!PrepAreaCanvas::isStageKey(key))
+        return;
+    m_editorCore->setStageName(PrepAreaCanvas::idFromKey(key), m_stageNameEdit->text());
+    updatePrepInspector();
+}
+
+void SettingsWindow::editStageShape()
+{
+    const QString key = m_prepCanvas->selectedBlockId();
+    if (!PrepAreaCanvas::isStageKey(key))
+        return;
+    const QString id = PrepAreaCanvas::idFromKey(key);
+    const StageData* stage = m_editorCore->findStage(id);
+    if (!stage)
+        return;
+    ShapeEditDialog dialog(stage->shape, this, PathGeometry::shapeBounds(stage->shape).size());
+    if (dialog.exec() == QDialog::Accepted)
+        m_editorCore->setStageShape(id, dialog.resultShape());
 }
 
 void SettingsWindow::refreshStageControls()
 {
-    const StageData& stage = m_runtimeData->fileData().stage;
-    const QSignalBlocker blockWidth(m_widthSpin);
-    const QSignalBlocker blockDepth(m_depthSpin);
-    const QSignalBlocker blockOffset(m_offsetSpin);
-    m_widthSpin->setValue(stage.width);
-    m_depthSpin->setValue(stage.depth);
-    m_offsetSpin->setValue(stage.centerOffset);
-
-    // 方块编辑器回喂（含准备区列表/舞台矩形；画布选中态自行校验存在性）；
-    // Inspector 两页数值回显（准备区页按当前选中方块）
     feedPrepCanvas();
     updatePrepInspector();
 }
 
-QRectF SettingsWindow::stageRect() const
-{
-    const StageData& stage = m_runtimeData->fileData().stage;
-    return QRectF(stage.centerOffset - stage.width / 2.0, 0.0, stage.width, stage.depth);
-}
-
 void SettingsWindow::feedPrepCanvas()
 {
-    m_prepCanvas->setContent(stageRect(), m_runtimeData->fileData().prepAreas);
+    m_prepCanvas->setContent(m_runtimeData->fileData().stages,
+                             m_runtimeData->fileData().prepAreas);
 }
 
 void SettingsWindow::updatePrepInspector()
 {
-    // 选中方块联动（阶段11）：Inspector 标题 = 选中对象名，属性页栈切到对应页
     const QString selectedId = m_prepCanvas->selectedBlockId();
-    if (selectedId == PrepAreaCanvas::stageBlockId()) {
-        m_prepInspectorTitle->setText(QStringLiteral("舞台"));
+    if (PrepAreaCanvas::isStageKey(selectedId)) {
+        const StageData* stage =
+            m_editorCore->findStage(PrepAreaCanvas::idFromKey(selectedId));
+        if (!stage)
+            return;
+        m_prepInspectorTitle->setText(stage->name);
         m_stageInspectorStack->setCurrentWidget(m_stagePropsPage);
+        const QSignalBlocker blockName(m_stageNameEdit);
+        const QSignalBlocker blockX(m_stageXSpin);
+        const QSignalBlocker blockY(m_stageYSpin);
+        m_stageNameEdit->setText(stage->name);
+        m_stageXSpin->setValue(stage->x);
+        m_stageYSpin->setValue(stage->y);
         return;
     }
-    const PrepAreaData* area = m_editorCore->findPrepArea(selectedId);
+    const PrepAreaData* area =
+        m_editorCore->findPrepArea(PrepAreaCanvas::idFromKey(selectedId));
     if (!area)
-        return; // 防御：选中 id 已不存在（setContent 会先回落选中舞台）
+        return;
     m_prepInspectorTitle->setText(area->name);
     m_stageInspectorStack->setCurrentWidget(m_prepPropsPage);
 
-    // 回显选中准备区的 X/Y/宽/高/颜色（屏蔽信号防回环）
     const QSignalBlocker blockX(m_prepXSpin);
     const QSignalBlocker blockY(m_prepYSpin);
     const QSignalBlocker blockWidth(m_prepWidthSpin);
@@ -506,7 +533,8 @@ void SettingsWindow::updatePrepInspector()
 void SettingsWindow::updatePrepColorSwatch()
 {
     // 派生态（color invalid）显示派生色并标注"跟随舞台色"；独立色显示色值
-    const PrepAreaData* area = m_editorCore->findPrepArea(m_prepCanvas->selectedBlockId());
+    const PrepAreaData* area = m_editorCore->findPrepArea(
+        PrepAreaCanvas::idFromKey(m_prepCanvas->selectedBlockId()));
     QColor shown = m_runtimeData->settings().stageColor().darker(160); // 与渲染回退同式
     QString text = shown.name() + QStringLiteral("（跟随舞台色）");
     if (area && area->color.isValid()) {
@@ -524,11 +552,12 @@ void SettingsWindow::updatePrepColorSwatch()
 void SettingsWindow::commitPrepSpins()
 {
     const QString selectedId = m_prepCanvas->selectedBlockId();
-    if (selectedId == PrepAreaCanvas::stageBlockId())
-        return; // 未选中准备区（准备区页不可见，防御性兜底）
+    if (PrepAreaCanvas::isStageKey(selectedId))
+        return;
+    const QString rawId = PrepAreaCanvas::idFromKey(selectedId);
     QList<PrepAreaData> next = m_runtimeData->fileData().prepAreas;
     for (PrepAreaData& area : next) {
-        if (area.id == selectedId) {
+        if (area.id == rawId) {
             if (area.x == m_prepXSpin->value() && area.y == m_prepYSpin->value()
                 && area.width == m_prepWidthSpin->value()
                 && area.height == m_prepHeightSpin->value())
@@ -537,8 +566,7 @@ void SettingsWindow::commitPrepSpins()
             area.y = m_prepYSpin->value();
             area.width = m_prepWidthSpin->value();
             area.height = m_prepHeightSpin->value();
-            // 直改直提交、不入撤销栈（同 setStage 先例）；spin 下限 1.0 使非法
-            // 宽高到不了业务层（业务层仍做防御性拒绝，由 DataLayerSelfTest 覆盖）
+            // 设置页直接提交、不入撤销栈；spin 限制宽高，业务层仍做防御性校验。
             m_editorCore->setPrepAreas(next);
             return;
         }

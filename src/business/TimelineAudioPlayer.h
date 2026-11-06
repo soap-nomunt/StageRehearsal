@@ -1,5 +1,9 @@
 #pragma once
 
+// 时间轴多轨音频调度：以 TimelinePlayer 游标为主时钟，区分连续 tick 与强制 seek。
+// 片段活跃区间为 [start, start+duration)，跨轨同时播放；无有效资源或文件的片段不发声。
+// 播放声部、资源可用性与时长探测均为运行时状态，不修改 FileData。
+
 #include "data/DataTypes.h"
 
 #include <QHash>

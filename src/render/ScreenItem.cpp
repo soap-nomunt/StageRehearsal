@@ -64,10 +64,9 @@ void ScreenItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* /*opti
     painter->setBrush(Qt::white);
     painter->drawPolygon(handlePolygon());
 
-    // 选中高亮：加粗实线框
     QPainterPath rect;
     rect.addRect(QRectF(-m_size.width() / 2.0, -m_size.height() / 2.0,
                         m_size.width(), m_size.height()));
     drawHighlight(painter, rect);
-    drawBlockedOverlay(painter, rect); // 阶段13：阻挡预览标红
+    drawBlockedOverlay(painter, rect);
 }

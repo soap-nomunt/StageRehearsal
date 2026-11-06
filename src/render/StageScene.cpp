@@ -52,26 +52,29 @@ void StageScene::rebuild()
             addItem(new ScreenItem(object));
             break;
         case ObjectType::Prop:
-            addItem(new PropItem(object)); // 阶段13：道具进视口
+            addItem(new PropItem(object));
             break;
         case ObjectType::Group:
             break; // 空对象：纯组织节点，不进视口
         }
     }
 
-    const StageData& stage = file.stage;
-    m_stageRect = QRectF(stage.centerOffset - stage.width / 2.0, 0.0, stage.width, stage.depth);
+    m_stageVisuals.clear();
+    for (const StageData& stage : file.stages) {
+        m_stageVisuals.append({ stage.name,
+                                PathGeometry::shapePath(stage.shape).translated(stage.x, stage.y) });
+    }
 
-    // 四周留出平移漫游余量，滚动条范围稳定；包围盒含准备区（阶段10）
+    // 舞台与准备区总包围盒四周留出平移余量，稳定滚动条范围。
     const QRectF content = contentRect();
     const double margin = qMax(content.width(), content.height());
     setSceneRect(content.adjusted(-margin, -margin, margin, margin));
 
-    applySelectionHighlight(); // 全量重建后按 id 恢复选中高亮
-    applyDisplayTransforms();  // 图元显示当前时刻插值结果（而非静态 transform）
-    refreshSegmentOverlay();   // 双帧态覆盖物随重建重铺（段引用悬空则由画布侧清除）
+    applySelectionHighlight();
+    applyDisplayTransforms();
+    refreshSegmentOverlay();
 
-    update(); // 背景依赖 StageData，触发重绘
+    update(); // 重绘依赖文件数据与软件设置的背景
 }
 
 void StageScene::applyDisplayTransforms()
@@ -90,14 +93,32 @@ void StageScene::applyDisplayTransforms()
     }
 }
 
+QList<QPainterPath> StageScene::stagePaths() const
+{
+    QList<QPainterPath> paths;
+    for (const StageVisual& stage : m_stageVisuals)
+        paths.append(stage.path);
+    return paths;
+}
+
 QRectF StageScene::contentRect() const
 {
-    QRectF content = m_stageRect;
-    for (const PrepAreaData& area : m_runtimeData->fileData().prepAreas) {
-        content = content.united(QRectF(area.x - area.width / 2.0, area.y - area.height / 2.0,
-                                        area.width, area.height));
+    QRectF content;
+    bool first = true;
+    for (const StageVisual& stage : m_stageVisuals) {
+        const QRectF bounds = stage.path.boundingRect();
+        if (bounds.isEmpty())
+            continue;
+        content = first ? bounds : content.united(bounds);
+        first = false;
     }
-    return content;
+    for (const PrepAreaData& area : m_runtimeData->fileData().prepAreas) {
+        const QRectF bounds(area.x - area.width / 2.0, area.y - area.height / 2.0,
+                            area.width, area.height);
+        content = first ? bounds : content.united(bounds);
+        first = false;
+    }
+    return first ? QRectF(-1.0, -1.0, 2.0, 2.0) : content;
 }
 
 StageObjectItem* StageScene::itemById(const QString& id) const
@@ -141,7 +162,7 @@ void StageScene::applySelectionHighlight()
         item->setHighlighted(m_selection->isSelected(item->objectId()));
 }
 
-// ---- 双帧选中态可视化（阶段12）----
+// ---- 双帧选中态可视化----
 
 void StageScene::setActiveSegment(const std::optional<SegmentRef>& segment)
 {
@@ -236,8 +257,7 @@ void StageScene::refreshSegmentOverlay()
     else
         m_segmentPolyline = { fromPos, toPos };
 
-    // 恒宽白线（cosmetic 不随缩放变化）：直线/弧线统一的折线；压在对象与幽灵之下；
-    // 拖拽预览穿入禁区（阻挡）时标红（阶段13 任务3）
+    // 直线/弧线统一画为恒宽折线，置于对象与幽灵之下；阻挡预览改红色。
     QPainterPath linePath(m_segmentPolyline.first());
     for (int i = 1; i < m_segmentPolyline.size(); ++i)
         linePath.lineTo(m_segmentPolyline.at(i));
@@ -267,15 +287,13 @@ void StageScene::refreshSegmentOverlay()
         }
     }
 
-    // 幽灵：复用 ActorItem/ScreenItem/PropItem 渲染（演员/屏风含朝向三角/凸点），位姿取关键帧数据值
-    // （与插值显示值分离）；前帧不透明、后帧 0.4 透明；幽灵标记 → 选中/命中/显示值
-    // 驱动全部跳过（itemById/topStageItemAt/stageItems 过滤）
+    // 幽灵复用对象图元但取关键帧位姿；setGhost 使其被选中、命中和显示值遍历跳过。
     const auto makeGhost = [this, target](const Keyframe& key, qreal opacity) {
         StageObjectItem* ghost = nullptr;
         switch (target->type) {
         case ObjectType::Actor:  ghost = new ActorItem(*target);  break;
         case ObjectType::Screen: ghost = new ScreenItem(*target); break;
-        case ObjectType::Prop:   ghost = new PropItem(*target);   break; // 阶段13：道具幽灵
+        case ObjectType::Prop:   ghost = new PropItem(*target);   break;
         default: return static_cast<StageObjectItem*>(nullptr); // 空对象不渲染
         }
         ghost->setGhost(true);
@@ -294,13 +312,12 @@ void StageScene::refreshSegmentOverlay()
 
 void StageScene::drawBackground(QPainter* painter, const QRectF& rect)
 {
-    // 画布底色（深灰）+ 舞台矩形（颜色取 AppSettings，可在"舞台"菜单调整）
     painter->fillRect(rect, QColor(QStringLiteral("#242424")));
-    painter->fillRect(m_stageRect, m_runtimeData->settings().stageColor());
+    for (const StageVisual& stage : m_stageVisuals)
+        painter->fillPath(stage.path, m_runtimeData->settings().stageColor());
 
-    // 台下准备区（阶段10）：主视口只读展示（背景层绘制，不可选中/拖动，
-    // 只能经设置页修改）；填充逐区取色（阶段11）：独立色优先，invalid 派生态
-    // 回退舞台色深色变体（与 PrepAreaCanvas 回退逻辑同式），压在网格之下
+    // 舞台与准备区仅在设置页编辑，主视口背景层只读；准备区独立色优先，
+    // invalid 回退舞台色深色变体（与 PrepAreaCanvas 同式），填充压在网格之下。
     for (const PrepAreaData& area : m_runtimeData->fileData().prepAreas) {
         const QColor fill = area.color.isValid() ? area.color
             : m_runtimeData->settings().stageColor().darker(160);
@@ -322,15 +339,23 @@ void StageScene::drawBackground(QPainter* painter, const QRectF& rect)
             painter->drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y));
     }
 
-    // 舞台描边压在网格之上
     QPen stagePen(QColor(QStringLiteral("#333333")));
     stagePen.setCosmetic(true);
-    painter->setPen(stagePen);
     painter->setBrush(Qt::NoBrush);
-    painter->drawRect(m_stageRect);
+    const double deviceScale = painter->worldTransform().m11();
+    for (const StageVisual& stage : m_stageVisuals) {
+        painter->setPen(stagePen);
+        painter->drawPath(stage.path);
+        painter->save();
+        painter->translate(stage.path.boundingRect().topLeft());
+        if (deviceScale > 1e-9)
+            painter->scale(1.0 / deviceScale, 1.0 / deviceScale);
+        painter->setPen(QColor(QStringLiteral("#e8e8e8")));
+        painter->drawText(QPointF(6.0, 18.0), stage.name);
+        painter->restore();
+    }
 
     // 准备区描边 + 名称标签（左上角）压在网格之上；标签字号恒定（抵消视图缩放）
-    const double deviceScale = painter->worldTransform().m11(); // 场景 → 设备缩放
     QPen prepPen(QColor(QStringLiteral("#4a4a4a")));
     prepPen.setCosmetic(true);
     for (const PrepAreaData& area : m_runtimeData->fileData().prepAreas) {
@@ -347,7 +372,7 @@ void StageScene::drawBackground(QPainter* painter, const QRectF& rect)
         painter->restore();
     }
 
-    // 原点标记：红十字 + 小圆（原点 = 舞台最里边中点 (0,0)）
+    // 原点标记：红十字 + 小圆（项目固定参考原点 (0,0)）
     QPen originPen(QColor(QStringLiteral("#c0392b")));
     originPen.setCosmetic(true);
     painter->setPen(originPen);

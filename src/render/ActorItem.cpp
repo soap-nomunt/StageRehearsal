@@ -18,8 +18,7 @@ ActorItem::ActorItem(const ObjectData& data, QGraphicsItem* parent)
 
 QPolygonF ActorItem::trianglePolygon() const
 {
-    // 局部坐标指向 +y（下），朝向由 setRotation 表达
-    // 三角在圆形外侧：底边贴圆周外（留 0.1r 缝隙）、尖端朝外指向朝向
+    // 局部 +y 为朝向；底边距圆周 0.1r，尖端朝外。
     return QPolygonF {
         QPointF(0.0, m_radius * 1.6),
         QPointF(-m_radius * 0.25, m_radius * 1.1),
@@ -57,14 +56,12 @@ void ActorItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* /*optio
     painter->setBrush(m_color.isValid() ? m_color : QColor(QStringLiteral("#e74c3c")));
     painter->drawEllipse(QPointF(0.0, 0.0), m_radius, m_radius);
 
-    // 白色朝向三角：在圆形外侧（底边贴圆周外、尖端朝外），局部坐标指向 +y
     painter->setPen(Qt::NoPen);
     painter->setBrush(Qt::white);
     painter->drawPolygon(trianglePolygon());
 
-    // 选中高亮：加粗实线圈
     QPainterPath circle;
     circle.addEllipse(QPointF(0.0, 0.0), m_radius, m_radius);
     drawHighlight(painter, circle);
-    drawBlockedOverlay(painter, circle); // 阶段13：阻挡预览标红
+    drawBlockedOverlay(painter, circle);
 }

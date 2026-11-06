@@ -1,6 +1,6 @@
 #pragma once
 
-// 项目资源库面板（阶段14）：默认位于 Hierarchy 下方、时间轴左侧，与 Hierarchy
+// 项目资源库面板：默认位于 Hierarchy 下方、时间轴左侧，与 Hierarchy
 // 等宽、与时间轴等高，由主窗口 QDockWidget 持有。列表单选并按导入顺序显示类型
 // 图标 + 别名；选中资源同步 EditorCore::activeResourceId，由主窗口现有 Inspector
 // 显示资源属性/预览（本面板不生成缩略图网格）。

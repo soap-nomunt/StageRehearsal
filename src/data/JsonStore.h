@@ -1,10 +1,8 @@
 #pragma once
 
-// 存档读写（QJsonDocument）。任何损坏输入只返回错误枚举，不崩溃。
-// 根节点 version 字段在加载时检查：受理区间 [1, kFileDataVersion]（当前 7），
-// 低版本存档宽容迁移（v1 无 prepAreas 节点 → 空列表；v2 prepAreas 无 color 键
-// → 派生态 invalid；v3 无 paths 节点 → 空列表；v4 对象无道具字段 → 缺省；
-// v5 无 resources 节点 → 空资源库；v6 无 audioTracks 节点 → 空音频轨），高版本拒载。
+// 存档读写（QJsonDocument）；损坏输入返回错误，不崩溃。
+// version 受理区间为 [1, kFileDataVersion]（当前 8），高版本拒载。
+// v8 读写有序多舞台 stages；v1～v7 的单一矩形 stage 迁移为一个等效具名舞台。
 
 #include "DataTypes.h"
 
@@ -39,7 +37,7 @@ public:
     static LoadResult load(const QString& path);
     static SaveResult save(const QString& path, const FileData& data);
 
-    // 公开以便单测与后续复用；fromJson 内含 version 检查与结构校验
+    // fromJson 内含 version 检查、旧版迁移与结构校验
     static QJsonObject toJson(const FileData& data);
     static LoadResult fromJson(const QJsonObject& root);
 };

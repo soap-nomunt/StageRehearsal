@@ -44,7 +44,7 @@ LoadResult RuntimeData::openFile(const QString& path)
         m_fileData = result.data;
         m_savedData = m_fileData;
         m_currentFilePath = path;
-        m_settings.addRecentFile(path); // 阶段8：成功才入 MRU，失败不记录
+        m_settings.addRecentFile(path); // 仅打开成功才记录 MRU
         emit fileReplaced();
         emit fileDataChanged();
         updateDirty();
@@ -59,7 +59,7 @@ SaveResult RuntimeData::saveFile(const QString& path, const FileData& data)
         m_fileData = data;
         m_savedData = data;
         m_currentFilePath = path;
-        m_settings.addRecentFile(path); // 阶段8：另存为后的当前文件也入 MRU
+        m_settings.addRecentFile(path); // 另存为成功后的当前文件也记录 MRU
         emit fileDataChanged();
         updateDirty();
     }

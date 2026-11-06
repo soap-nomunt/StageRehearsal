@@ -17,6 +17,7 @@ qt_standard_project_setup()
 qt_add_executable(StageRehearsal
     src/main.cpp
     src/data/DataTypes.h
+    src/data/ShapeGeometry.h
     src/data/JsonStore.h
     src/data/JsonStore.cpp
     src/data/AppSettings.h
@@ -84,8 +85,7 @@ qt_add_executable(StageRehearsal
     src/render/TimelineWidget.cpp
 )
 
-# 阶段2：示例存档在 configure 时拷到 exe 输出目录（VS 多配置生成器按配置分子目录，
-# 额外拷一份到构建根目录以兼容单配置生成器）
+# 示例存档拷到构建根目录及各配置输出目录，供程序和自测读取。
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/examples/stage-demo.json"
      DESTINATION "${CMAKE_BINARY_DIR}")
 foreach(build_type Debug Release RelWithDebInfo MinSizeRel)
@@ -97,9 +97,7 @@ target_include_directories(StageRehearsal PRIVATE src)
 
 target_link_libraries(StageRehearsal PRIVATE Qt6::Widgets Qt6::Multimedia)
 
-# 数据层自测（阶段1 验收用，独立目标）
-# 阶段3 起同时覆盖业务层命令/选择模型/EditorCore（均不依赖 Widgets）
-# 阶段5 追加 TimelinePlayer 插值与关键帧命令（仍不依赖 Widgets）
+# 数据与业务层独立自测，不依赖 Widgets。
 add_executable(DataLayerSelfTest
     tests/DataLayerSelfTest.cpp
     src/data/AppSettings.cpp
@@ -125,8 +123,7 @@ target_include_directories(DataLayerSelfTest PRIVATE src)
 
 target_link_libraries(DataLayerSelfTest PRIVATE Qt6::Core Qt6::Gui Qt6::Multimedia)
 
-# 交互自测（阶段3 验收辅助，独立目标）：QTest 合成事件驱动真实 MainWindow，
-# 覆盖需求 11~14 条的视口/面板交互路径。运行：QT_QPA_PLATFORM=offscreen
+# 交互自测以 QTest 合成事件驱动真实 MainWindow；离屏运行：QT_QPA_PLATFORM=offscreen。
 add_executable(InteractionSelfTest
     tests/InteractionSelfTest.cpp
     src/data/AppSettings.cpp

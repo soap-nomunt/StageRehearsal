@@ -1,15 +1,11 @@
 #pragma once
 
 // 业务层中枢：由 MainWindow 持有并注入各面板/视口。
-// 持有 RuntimeData（不拥有）、SelectionModel、内部剪贴板、UndoStack（阶段4）。
-// 可操作对象（演员/屏风/道具/空对象的创建/删除/变换/属性/关键帧/场次标签）的一切
-// 数据修改统一走 executeCommand：命令先 apply 到 FileData 副本，再经
-// RuntimeData::commitFileData 提交回数据层（渲染层不允许直接改数据）。
-// 提交成功的命令入撤销栈；撤销/重做复用同一提交路径（revert/apply 后
-// commitFileData），保证渲染层重建与选中剔除行为一致。
-// 唯一例外：舞台尺寸（setStage）——舞台只能在设置窗口调整，不属于
-// 主视口/Hierarchy/Inspector/时间轴的可操作对象，故不入撤销栈，
-// 校验后直接 commitFileData 提交（阶段7 起）。
+// 持有 RuntimeData（不拥有）、SelectionModel、内部剪贴板、UndoStack 与播放器。
+// 可操作对象的数据修改统一走 executeCommand：命令先 apply 到 FileData 副本，再经
+// RuntimeData::commitFileData 提交；渲染层不允许直接改数据。提交成功的命令入撤销栈，
+// 撤销/重做复用同一路径，保证场景重建与选中剔除行为一致。
+// 设置页例外：多舞台（v8）与准备区修改经校验后直接 commitFileData，不入撤销栈。
 
 #include "Commands.h"
 #include "KeyframeCommands.h" // ObjectKeyframe（关键帧剪贴板条目）
@@ -32,8 +28,8 @@
 
 class RuntimeData;
 
-// 双帧段引用（阶段12，运行时状态，不入存档）：时间轴 Ctrl 加选同一对象相邻两帧
-// 进入双帧态时由 TimelineCanvas 派生上报，主视口据此绘制两帧幽灵 + 直线路径。
+// 双帧段引用（运行时状态，不入存档）：时间轴 Ctrl 加选同一对象相邻两帧时由
+// TimelineCanvas 派生上报，主视口据此绘制两帧幽灵与实际路径。
 // from < to（秒），帧存在性/相邻性由上报方维护（帧或相邻性消失即清除）。
 struct SegmentRef {
     QString objectId;
@@ -47,9 +43,9 @@ inline bool operator==(const SegmentRef& a, const SegmentRef& b)
 }
 inline bool operator!=(const SegmentRef& a, const SegmentRef& b) { return !(a == b); }
 
-// 选中路径引用（阶段12 方案A，运行时状态，不入存档）：点选白线设置，
-// Inspector 据此切路径页。segment 要求等于当前 activeSegment（白线只在双帧态
-// 显示）；pointIndex = 选中路径点下标（-1 = 仅路径选中，无选中点）。
+// 选中路径引用（运行时状态，不入存档）：点选白线设置，Inspector 据此切路径页。
+// segment 必须等于当前 activeSegment；pointIndex = 选中路径点下标
+// （-1 = 仅路径选中，无选中点）。
 struct ActivePathRef {
     SegmentRef segment;
     int pointIndex = -1;
@@ -80,7 +76,7 @@ public:
     // 不提交、不入撤销栈。返回是否产生了真实提交。
     bool executeCommand(std::unique_ptr<Command> command);
 
-    // ---- 撤销 / 重做（阶段4）----
+    // ---- 撤销 / 重做 ----
     // 复用命令路径：revert/apply 到 FileData 副本后经 commitFileData 提交；
     // 无可撤销/重做时返回 false 且不动数据。栈随 fileReplaced 清空。
     bool undo();
@@ -94,8 +90,7 @@ public:
     bool isNameTaken(const QString& name, const QString& excludeId = QString()) const;
 
     // ---- 创建 / 剪贴板 ----
-    bool createObject(ObjectType type, const QPointF& posCm);   // 阶段13 起道具可创建；
-                                                                // 空对象忽略 posCm、落在顶层
+    bool createObject(ObjectType type, const QPointF& posCm);   // 空对象忽略 posCm、落在顶层
     void copySelection();                                       // 深拷贝进内部剪贴板（含子树）
     bool pasteClipboard(const std::optional<QPointF>& atCm = std::nullopt); // 无位置 → 偏移 (20,20)
     bool deleteSelection();                                     // 级联删除选中对象的整棵子树
@@ -108,16 +103,16 @@ public:
     bool reparent(const QList<QString>& ids, const QString& newParentId, int insertIndex);
 
     // ---- 变换 / 属性 ----
-    // 游标时刻语义（需求第 20 条，阶段5 起所有对象变换修改的唯一入口）：
+    // 视口/Inspector 在游标时刻修改对象变换的统一入口：
     // 对每个目标对象——游标 T 处已有关键帧 → upsert 直接更新（不询问）；
     // 无关键帧 → 已抑制则直接打帧，否则经 confirm 询问，选"否"则整个批次
     // 不产生任何数据变更（返回 false，渲染层负责把图元回弹到插值显示位置）。
     // 传入的是"显示基准上的新绝对值"；一批对象合并为一条命令（一步撤销）。
-    // 阶段13 修复：位置实际变化且受影响段穿阻挡 → 整条命令拒绝（返回 false）。
+    // 位置实际变化且受影响段穿阻挡时整批拒绝（返回 false）。
     bool setTransformsAtCursor(const QList<ObjectTransform>& updates,
                                const KeyframeConfirmCallback& confirm);
-    // 阶段13 修复：视口拖拽预览查询——按 setTransformsAtCursor 同一过滤与命令
-    // 路径模拟应用，返回"若提交是否穿阻挡被拒"（不改真实数据）
+    // 视口拖拽预览查询：按同一过滤与命令路径模拟应用，返回若提交是否穿阻挡被拒，
+    // 不改真实数据。
     bool wouldTransformBlocked(const QList<ObjectTransform>& updates) const;
     bool moveSelectionBy(const QPointF& deltaCm,
                          const KeyframeConfirmCallback& confirm); // 方向键微调，不吸附
@@ -152,22 +147,28 @@ public:
     bool setObjectName(const QString& id, const QString& name); // 空名/重名拒绝
     bool setObjectColor(const QString& id, const QColor& color);
     bool setScreenSize(const QString& id, const QSizeF& sizeCm);
-    // 道具（阶段13）：缩放两值一次提交（xy 绑定语义由 Inspector 组装）；
-    // 范围 0.1~100 仅正值，越界拒绝；standable 切换（false = 阻挡路径编辑）
+    // 道具缩放两值一次提交（xy 绑定由 Inspector 组装）；范围 0.1~100，越界拒绝。
+    // standable=false 时阻挡路径编辑与位置变更提交。
     bool setPropScale(const QString& id, double scaleX, double scaleY);
     bool setPropStandable(const QString& id, bool standable);
-    // 道具形状（阶段13 任务2）：形状编辑器确定时一次性替换；写入前绕向归一
-    // 逆时针；合围校验在编辑器侧实时做（OK 禁用），此处只校验类型
+    // 道具形状一次性替换；ShapeEditDialog 经 ShapeGeometry 实时合围校验，非法时禁止确定。
+    // 此处只校验对象类型，写入前归一为逆时针绕向。
     bool setPropShape(const QString& id, const PropShape& shape);
 
-    // 舞台设置（阶段7 起直改直提交）：宽/深必须 > 0，非法尺寸拒绝；无变更不提交
-    // （返回 false）。不入撤销栈——撤销栈只覆盖主视口/Hierarchy/Inspector/时间轴
-    // 中的可操作对象，舞台只能在设置窗口调整，不在其列；校验后直接经
-    // commitFileData 提交，dirty 跟踪与 fileDataChanged 刷新路径与命令提交一致。
-    bool setStage(const StageData& stage);
+    // ---- 多舞台（v8，设置页直改直提交、不入撤销栈）----
+    // stages 保序且至少一项；id/name 在舞台间唯一，name trim 后非空，位置须为有限数值。
+    // 形状经共享 ShapeGeometry 完整合围校验并归一绕向；主视口只读，移动舞台不联动对象、
+    // 路径或准备区。
+    bool setStages(const QList<StageData>& stages);
+    QString addStage(double x, double y);
+    bool removeStage(const QString& id);
+    const StageData* findStage(const QString& id) const;
+    bool setStageName(const QString& id, const QString& name);
+    bool setStagePosition(const QString& id, double x, double y);
+    bool setStageShape(const QString& id, const PropShape& shape);
 
-    // ---- 台下准备区（阶段10，与 setStage 同例：直改直提交、不入撤销栈） ----
-    // 只能在设置窗口的舞台页方块编辑器中调整。校验：id/name 全局唯一非空、宽高 > 0；
+    // ---- 台下准备区（与多舞台同例：直改直提交、不入撤销栈）----
+    // 只能在设置窗口的舞台页方块编辑器中调整。id/name 在准备区内唯一且非空、宽高 > 0；
     // 无变更不提交（返回 false）。
     bool setPrepAreas(const QList<PrepAreaData>& prepAreas);
     // 新建准备区：自动唯一 id（prep-NNN 递增查空）与唯一名（"准备区N" 按现存最大
@@ -176,20 +177,18 @@ public:
     bool removePrepArea(const QString& id);
     const PrepAreaData* findPrepArea(const QString& id) const;
 
-    // ---- 双帧段选中态（阶段12，运行时状态，不入存档）----
-    // 由 TimelineCanvas 派生上报/清除；StageScene 经 MainWindow 订阅
-    // activeSegmentChanged 绘制两帧幽灵 + 直线路径。相同值重复设置不发信号。
-    // 段消失/变更时一并清除 activePath。
+    // ---- 双帧段选中态（运行时状态，不入存档）----
+    // 相同值重复设置不发信号；段消失/变更时一并清除 activePath。
     std::optional<SegmentRef> activeSegment() const { return m_activeSegment; }
     void setActiveSegment(const std::optional<SegmentRef>& segment);
 
-    // ---- 选中路径（阶段12 方案A，运行时状态，不入存档）----
+    // ---- 选中路径（运行时状态，不入存档）----
     // 主视口点选白线设置（pointIndex 可另选路径点）；Inspector 订阅切路径页。
-    // 对象选中变化 / 双帧态消失 / 命令提交后路径数据失效 → 清除。
+    // 选中对象 / 双帧段消失或变更 / 路径数据失效 → 清除。
     std::optional<ActivePathRef> activePath() const { return m_activePath; }
     void setActivePath(const std::optional<ActivePathRef>& path);
 
-    // ---- 项目资源库（阶段14，命令入撤销栈；选中态为运行时状态不存档）----
+    // ---- 项目资源库（命令入撤销栈；选中态为运行时状态不存档）----
     const ResourceData* findResource(const QString& id) const;
     bool isResourceNameTaken(const QString& name, const QString& excludeId = QString()) const;
     QString generateResourceId() const; // res-<uuid>，全库唯一且不复用
@@ -220,7 +219,7 @@ public:
     // 对象/路径选中、资源被删除、新建/打开项目时资源选中态自动清除。
     void setActiveResource(const QString& id);
 
-    // ---- 移动路径（阶段12，全部走命令入撤销栈；级联见关键帧/对象命令）----
+    // ---- 移动路径（全部走命令入撤销栈；级联见关键帧/对象命令）----
     const PathData* findPath(const QString& objectId, double from, double to) const;
     bool setPathType(const QString& objectId, double from, double to, PathType type);
     bool setPathLegAngle(const QString& objectId, double from, double to, int legIndex,
@@ -244,7 +243,7 @@ signals:
 private:
     QString nextFreeId(ObjectType type, QSet<QString>& taken) const; // 占用集合就地更新
     QString generateObjectId(ObjectType type) const;
-    QString generateObjectName(ObjectType type) const;               // 角色N / 屏风N / 空对象N
+    QString generateObjectName(ObjectType type) const;               // 角色N / 屏风N / 道具N / 空对象N
     QString uniqueName(const QString& base, QSet<QString>& takenNames) const; // 粘贴用：重名则数字后缀
     QColor nextPaletteColor();                                       // 调色板轮转
     void pruneSelection();                                           // 剔除已不存在的选中 id
@@ -262,7 +261,7 @@ private:
     QList<ObjectKeyframe> m_keyframeClipboard; // 关键帧级剪贴板（独立于对象剪贴板）
     UndoStack m_undoStack;
     int m_paletteCursor = 0;
-    std::optional<SegmentRef> m_activeSegment; // 双帧段选中态（阶段12，运行时状态）
-    std::optional<ActivePathRef> m_activePath; // 选中路径（阶段12，运行时状态）
-    QString m_activeResourceId; // 资源选中态（阶段14，运行时状态，不入存档）
+    std::optional<SegmentRef> m_activeSegment; // 双帧段选中态（运行时状态）
+    std::optional<ActivePathRef> m_activePath; // 选中路径（运行时状态）
+    QString m_activeResourceId; // 资源选中态（运行时状态，不入存档）
 };

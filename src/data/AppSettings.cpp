@@ -121,7 +121,6 @@ QColor AppSettings::defaultStageColor()
 
 QColor AppSettings::stageColor() const
 {
-    // 用户未改色时返回默认值常量；改色后才有 stageColor 设置项
     return m_settings.value(QLatin1String(kKeyStageColor), defaultStageColor()).value<QColor>();
 }
 
@@ -144,7 +143,7 @@ void AppSettings::addRecentFile(const QString& path)
         if (sameRecentPath(list.at(i), path))
             list.removeAt(i);
     }
-    list.prepend(path); // 去重后置顶，保留本次写入的写法
+    list.prepend(path);
     while (list.size() > kMaxRecentFiles)
         list.removeLast();
     m_settings.setValue(QLatin1String(kKeyRecentFiles), list);

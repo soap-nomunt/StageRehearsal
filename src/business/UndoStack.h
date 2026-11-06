@@ -1,13 +1,9 @@
 #pragma once
 
-// 撤销栈（阶段4）：持有已执行命令，支持撤销/重做。
-// 命令入栈点唯一：EditorCore::executeCommand 提交成功时 push。
-// undo/redo 只在 FileData 内存副本上 revert/apply，提交回数据层
-// （RuntimeData::commitFileData）由 EditorCore 完成，保证渲染层重建
-// 与选中剔除行为与正向命令一致。
-// 栈为纯内存态：不入存档；新建/打开文件时由 EditorCore 清空。
-// 容量不设上限：命令只持有少量值类型快照（变换/对象数据/旧值），
-// 单条开销百字节级，排练编排场景下内存可忽略。
+// 持有已执行命令，支持撤销/重做；仅 EditorCore::executeCommand 提交成功时入栈。
+// undo/redo 只在 FileData 副本上 revert/apply，由 EditorCore 经 commitFileData 提交，
+// 保证场景重建与选中剔除行为同正向命令一致。
+// 栈为纯内存态，不入存档，新建/打开文件时清空；容量不设上限，命令持有撤销所需快照。
 
 #include "Commands.h"
 

@@ -60,7 +60,7 @@ StageView::StageView(StageScene* scene, EditorCore* editorCore, QWidget* parent)
 
 double StageView::defaultScale() const
 {
-    // 1:50 按制图惯例是屏幕物理比例：屏幕上 1cm 对应舞台 50cm。
+    // 1:50 是屏幕物理比例：屏幕上 1cm 对应场景 50cm。
     // 屏幕 1cm 的像素数 = 逻辑 DPI / 2.54，故 scale = dpi / 2.54 / 50（96 DPI 时 ≈ 0.756）。
     const QScreen* s = screen() ? screen() : QGuiApplication::primaryScreen();
     const double dpi = s ? s->logicalDotsPerInch() : 96.0;
@@ -71,7 +71,7 @@ void StageView::resetView()
 {
     const double scale = defaultScale();
     setTransform(QTransform::fromScale(scale, scale));
-    centerOn(m_scene->contentRect().center()); // 视野中心含准备区（阶段10）
+    centerOn(m_scene->contentRect().center()); // 对准所有舞台与准备区的中心
 }
 
 void StageView::wheelEvent(QWheelEvent* event)
@@ -120,7 +120,7 @@ void StageView::mousePressEvent(QMouseEvent* event)
             // 拖拽朝向手柄：演员白三角 / 屏风前端凸点（Ctrl 按下时优先多选语义）
             m_dragMode = DragMode::Rotating;
             m_rotateId = hit->objectId();
-            m_rotateStartRotation = hit->rotation(); // 手势起点显示角度（需求角度制）
+            m_rotateStartRotation = hit->rotation(); // 手势起点显示角度（数据角度制）
             if (!selection->isSelected(m_rotateId))
                 selection->select(m_rotateId);
             viewport()->setCursor(Qt::PointingHandCursor); // Rotating 期间保持旋转指针
@@ -144,7 +144,7 @@ void StageView::mousePressEvent(QMouseEvent* event)
             return;
         }
 
-        // 阶段12：双帧态路径命中（对象之后兜底；路径点优先于白线）
+        // 双帧态路径命中（对象之后兜底；路径点优先于白线）
         if (const auto& segment = m_editorCore->activeSegment()) {
             const int pointIndex = pathPointAtViewPos(m_pressPos);
             if (pointIndex >= 0) {
@@ -217,8 +217,7 @@ void StageView::mouseMoveEvent(QMouseEvent* event)
             if (StageObjectItem* item = m_scene->itemById(it.key()))
                 item->setPos(it.value() + delta); // 只动图元，不写数据
         }
-        // 阶段13 修复：拖拽预览实时阻挡查询（与提交同一命令路径模拟），
-        // 穿入禁区 → 被拖图元标红
+        // 拖拽只改图元；用与提交相同的判定模拟阻挡，穿入禁区时预览标红。
         QList<ObjectTransform> previewUpdates;
         for (auto it = m_dragStartPositions.constBegin(); it != m_dragStartPositions.constEnd();
              ++it) {
@@ -226,7 +225,7 @@ void StageView::mouseMoveEvent(QMouseEvent* event)
                 previewUpdates.append(
                     { it.key(),
                       { item->pos().x(), item->pos().y(), item->rotation() } });
-                        // 图元角度即显示值（需求角度制与 Qt 恒等映射）
+                        // 图元角度即显示值（数据角度制与 Qt 恒等映射）
             }
         }
         const bool blocked = m_editorCore->wouldTransformBlocked(previewUpdates);
@@ -245,7 +244,7 @@ void StageView::mouseMoveEvent(QMouseEvent* event)
         }
         const QPointF dir = mapToScene(pos) - item->scenePos();
         if (std::abs(dir.x()) > 1e-9 || std::abs(dir.y()) > 1e-9) {
-            // 需求角度制经 RenderUtil 换算一次；15° 吸附实时生效（所见即所得）；
+            // 数据角度制经 RenderUtil 换算一次；15° 吸附实时生效（所见即所得）；
             // 只转图元，松开才提交
             item->setRotation(
                 RenderUtil::toQtRotation(snappedRotation(RenderUtil::rotationFromVector(dir))));
@@ -266,7 +265,7 @@ void StageView::mouseMoveEvent(QMouseEvent* event)
         m_rubberBand->setGeometry(QRect(m_pressPos, pos).normalized());
         break;
     case DragMode::MaybePathPoint: {
-        // 阶段12：路径点越过阈值转拖动
+        // 路径点越过阈值转拖动
         if ((pos - m_pressPos).manhattanLength() < QApplication::startDragDistance())
             break;
         m_dragMode = DragMode::MovingPathPoint;
@@ -275,7 +274,7 @@ void StageView::mouseMoveEvent(QMouseEvent* event)
     }
     case DragMode::MovingPathPoint: {
         // 拖动中只动本地预览（吸附与对象一致），松开才提交命令；
-        // 阶段13 任务3：预览实时查询阻挡判定（同一采样实现），穿入禁区标红
+        // 预览实时查询阻挡判定（同一采样实现），穿入禁区标红
         if (!m_editorCore->activeSegment()) {
             m_dragMode = DragMode::None; // 段中途消失（防御）
             m_scene->setPathPointPreview(std::nullopt);
@@ -363,7 +362,7 @@ void StageView::mouseReleaseEvent(QMouseEvent* event)
             if (StageObjectItem* item = m_scene->itemById(it.key())) {
                 updates.append({ it.key(),
                                  { it.value().x() + delta.x(), it.value().y() + delta.y(),
-                                   item->rotation() } }); // 图元角度即显示值（需求角度制）
+                                   item->rotation() } }); // 图元角度即显示值（数据角度制）
             }
         }
         if (!m_editorCore->setTransformsAtCursor(updates, keyframeConfirmCallback()))
@@ -371,7 +370,7 @@ void StageView::mouseReleaseEvent(QMouseEvent* event)
         for (auto it = m_dragStartPositions.constBegin(); it != m_dragStartPositions.constEnd();
              ++it) {
             if (StageObjectItem* item = m_scene->itemById(it.key()))
-                item->setBlockedPreview(false); // 阶段13 修复：手势结束清除标红
+                item->setBlockedPreview(false); // 手势结束清除标红
         }
         m_dragStartPositions.clear();
         m_primaryId.clear();
@@ -426,8 +425,8 @@ void StageView::mouseReleaseEvent(QMouseEvent* event)
         break; // 纯点击 = 选中路径点（按下时已写入 activePath.pointIndex）
 
     case DragMode::MovingPathPoint: {
-        // 阶段12：松开一次性提交（以松开点吸附值为准；预览清除，由重建回喂）；
-        // 阶段13 任务3：穿入禁区时命令拒绝提交 → 先清预览/标红即回弹原位
+        // 松开一次性提交（以松开点吸附值为准；预览清除，由重建回喂）；
+        // 穿入禁区时命令拒绝提交 → 先清预览/标红即回弹原位
         m_scene->setPathPointPreview(std::nullopt);
         m_scene->setPathPreviewBlocked(false);
         if (const auto& segment = m_editorCore->activeSegment()) {
@@ -473,7 +472,7 @@ void StageView::keyPressEvent(QKeyEvent* event)
         return;
     }
     if (m_editorCore->selection()->isEmpty()) {
-        // 阶段12：无对象选中但有选中路径点 → 方向键微调路径点（不吸附，步长同对象）
+        // 无对象选中但有选中路径点 → 方向键微调路径点（不吸附，步长同对象）
         if (const auto& path = m_editorCore->activePath(); path && path->pointIndex >= 0) {
             const PathData* data = m_editorCore->findPath(
                 path->segment.objectId, path->segment.from, path->segment.to);
@@ -517,7 +516,7 @@ StageObjectItem* StageView::itemAtViewPos(const QPoint& viewPos) const
     return m_scene->topStageItemAt(mapToScene(viewPos));
 }
 
-// 阶段12：路径点命中（屏像素 ≤7px）；标记仅在选中路径时存在（场景侧保证）
+// 路径点命中（屏像素 ≤7px）；标记仅在选中路径时存在（场景侧保证）
 int StageView::pathPointAtViewPos(const QPoint& viewPos) const
 {
     const QList<QPointF> positions = m_scene->pathPointMarkerPositions();
@@ -528,7 +527,7 @@ int StageView::pathPointAtViewPos(const QPoint& viewPos) const
     return -1;
 }
 
-// 阶段12：白线命中（屏像素 ≤5px）：点到折线的最近距离
+// 白线命中（屏像素 ≤5px）：点到折线的最近距离
 bool StageView::pathLineAtViewPos(const QPoint& viewPos) const
 {
     const QList<QPointF> polyline = m_scene->segmentPathPolyline();
@@ -578,7 +577,7 @@ void StageView::showContextMenu(const QPoint& viewPos)
     const QPointF scenePos = mapToScene(viewPos);
     SelectionModel* selection = m_editorCore->selection();
 
-    // 阶段12：双帧态路径右键（对象优先、路径点优先于白线）——
+    // 双帧态路径右键（对象优先、路径点优先于白线）——
     // 路径点上：删除路径点；白线上：添加路径点 / 恢复直线
     if (const auto& segment = m_editorCore->activeSegment(); segment && !itemAtViewPos(viewPos)) {
         const int pointIndex = pathPointAtViewPos(viewPos);

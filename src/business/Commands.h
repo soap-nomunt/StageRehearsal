@@ -1,15 +1,11 @@
 #pragma once
 
-// 编辑命令：可操作对象一切数据修改的统一载体。
-// 命令只操作 FileData 内存副本，由 EditorCore::executeCommand 统一 apply 后
-// 经 RuntimeData::commitFileData 提交回数据层；阶段4 撤销栈（UndoStack）
-// 直接复用本文件：提交成功的命令入栈，undo/redo 走同一 commitFileData 路径。
-// 唯一例外：舞台尺寸修改（阶段7 起）不构造命令、不入撤销栈——舞台不在
-// 主视口/Hierarchy/Inspector/时间轴中操作，撤销栈只覆盖这四个窗口的
-// 可操作对象；EditorCore::setStage 校验后直接 commitFileData 提交
-// （SetStageCommand 已随之移除）。
+// 可操作对象数据修改的统一载体。命令只操作 FileData 副本，由
+// EditorCore::executeCommand apply 后经 RuntimeData::commitFileData 提交；
+// 提交成功的命令入 UndoStack，undo/redo 复用同一提交路径。
+// 设置页例外：多舞台（v8）与准备区修改不构造命令，校验后直接提交，不入撤销栈。
 //
-// 约定：apply 首次执行时从 FileData 捕获旧值供 revert（对 redo 幂等）。
+// apply 首次执行时从 FileData 捕获旧值供 revert，redo 重放不重复捕获。
 
 #include "data/DataTypes.h"
 
@@ -69,7 +65,7 @@ public:
 private:
     QList<QString> m_ids;
     QList<QPair<int, ObjectData>> m_removed; // (原下标, 对象数据)，下标升序；含级联后代
-    QList<PathData> m_oldPaths;              // 阶段12：对象删除级联路径的快照（整条列表）
+    QList<PathData> m_oldPaths;              // 整条路径列表快照，覆盖对象删除级联
     bool m_captured = false;
 };
 
@@ -138,8 +134,8 @@ private:
     bool m_captured = false;
 };
 
-// 仅道具（阶段13）：修改缩放（scaleX/scaleY 两值一次提交；xy 绑定语义由
-// Inspector 组装——绑定后一方改动另一方同步增减同一增量，此处只落两值）。
+// 仅道具：scaleX/scaleY 两值一次提交；xy 绑定由 Inspector 组装，一方改动时另一方
+// 同步增减同一增量，此处只落两值。
 class SetPropScaleCommand : public Command {
 public:
     SetPropScaleCommand(QString id, double scaleX, double scaleY);
@@ -156,7 +152,7 @@ private:
     bool m_captured = false;
 };
 
-// 仅道具（阶段13）：切换可供站立（standable=false 的道具阻挡路径编辑，任务3）
+// 仅道具：standable=false 时作为路径编辑与位置变更提交的障碍物。
 class SetPropStandableCommand : public Command {
 public:
     SetPropStandableCommand(QString id, bool standable);
@@ -171,8 +167,7 @@ private:
     bool m_captured = false;
 };
 
-// 仅道具（阶段13 任务2）：形状编辑器确定时一次性替换形状（快照旧 shape；
-// 写入前顶点绕向归一为逆时针）
+// 仅道具：形状编辑器确定时一次性替换并快照旧 shape；写入前归一为逆时针绕向。
 class SetPropShapeCommand : public Command {
 public:
     SetPropShapeCommand(QString id, PropShape shape);

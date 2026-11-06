@@ -1,7 +1,7 @@
 #pragma once
 
-// 资源试听播放器（阶段14，业务层，不依赖 Widgets）：内部使用 QMediaPlayer +
-// QAudioOutput。属于运行时状态，不修改 FileData、不入存档。
+// 资源试听播放器（业务层，不依赖 Widgets）：内部使用 QMediaPlayer + QAudioOutput。
+// 属于运行时状态，不修改 FileData、不入存档；与时间轴播放的互斥由 EditorCore 协调。
 //
 // 异步信号防护：每次加载都新建 QMediaPlayer，回调捕获 player 指针并核对仍是
 // 当前播放器，快速切换资源时旧播放器的异步信号不会污染新页面。仅别名变化

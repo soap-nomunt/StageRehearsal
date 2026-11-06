@@ -89,7 +89,7 @@ StartDialog::StartDialog(QWidget* parent)
                                         QStringLiteral("不打开任何文件")));
     rightLayout->addStretch();
 
-    // 原生文件对话框 offscreen 不可驱动，列手测；取消则留在启动页
+    // 原生文件对话框不适用于 offscreen 自测；取消则留在启动页
     connect(m_openOtherButton, &QPushButton::clicked, this, [this] {
         const QString path =
             QFileDialog::getOpenFileName(this, QStringLiteral("打开存档"), QString(),
@@ -102,7 +102,7 @@ StartDialog::StartDialog(QWidget* parent)
     connect(m_emptyProjectButton, &QPushButton::clicked, this,
             [this] { acceptWith(Choice::Empty); });
 
-    // 单击条目即选择该存档（参照 VS 启动窗口的最近列表交互）
+    // 单击最近条目直接打开。
     connect(m_recentList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         acceptWith(Choice::OpenPath, item->data(Qt::UserRole).toString());
     });

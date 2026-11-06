@@ -1,8 +1,9 @@
 #pragma once
 
 // 时间轴播放器（业务层）：关键帧插值 + 游标状态 + 播放驱动。
-// 插值纯函数：位置直线匀速、朝向按需求角度制做最短弧匀速（差值归一到 [-180,180)
-// 后线性）、首帧前/末帧后保持首/末帧值、无关键帧用静态 transform。
+// 位置默认直线匀速，段内有 PathData 时沿复合曲线弧长匀速；朝向按数据层角度制做
+// 最短弧匀速（差值归一到 [-180,180) 后线性）。首帧前/末帧后保持端帧值，无关键帧用
+// 静态 transform；朝向与路径无关。
 // 游标位置/播放状态/倍速是运行时状态，不入存档；播放只发信号驱动显示，
 // 绝不修改 FileData。fileDataChanged 后重算当前时刻（撤销/重做关键帧命令时
 // 游标处显示立即刷新），并防御时长回退（撤销自动延长命令后游标可能越界）。
@@ -21,15 +22,14 @@ class TimelinePlayer : public QObject {
 public:
     explicit TimelinePlayer(RuntimeData* runtimeData, QObject* parent = nullptr);
 
-    // 关键帧时间相等判定容差（秒）：打帧"游标处已有关键帧"与命令 upsert 共用
+    // 时间比较容差（秒）：关键帧 upsert、段端点查找等共用
     static constexpr double kTimeEpsilon = 1e-6;
 
     // 插值纯函数：给定对象与时刻 T 求当前 Transform。
     // 关键帧列表按 t 有序由命令/入口维护；此处对乱序输入自行防御（排序副本）。
     static Transform interpolate(const ObjectData& object, double t);
-    // 阶段12：带路径插值——段内存在 PathData 时位置沿复合曲线弧长匀速
-    // （t 线性 → 弧长线性，采样折线化见 PathGeometry.h）；无 PathData 走原直线
-    // 路径（结果与旧签名逐位一致）。朝向与路径无关，保持最短弧匀速。
+    // 带路径插值：段内存在 PathData 时 t 线性映射为弧长比例，采样见 PathGeometry.h；
+    // 无 PathData 时退化为直线匀速，等价于不带 paths 的签名。
     static Transform interpolate(const ObjectData& object, const QList<PathData>& paths,
                                  double t);
 

@@ -1,88 +1,24 @@
-// 交互自测（阶段3 验收辅助，独立目标）：QTest 合成鼠标/键盘事件驱动真实 MainWindow，
-// 覆盖需求第 11~14 条的视口交互路径：选择（单选/Ctrl/框选中心点判定/点空白）、
-// 拖拽移动（网格吸附 20cm 范围）、多选整体移动、方向键微调 10cm、朝向手柄旋转、
-// 复制/粘贴/删除快捷键、Hierarchy 双向同步、Inspector 即时生效与重名拒绝。
-// 阶段3.5 追加：空对象创建（业务入口）、Hierarchy 树形拖拽整理（合成 QDropEvent
-// 走同一 dropEvent 路径；真实拖拽手势是模态的，列入手测清单）、环拒绝、
-// 删除分组级联、重建后展开状态保持、选中子对象自动展开父链。
-// 追加：悬停/拖拽中的指针形状反馈（viewport()->cursor().shape() 断言三类悬停位置
-// 与 Moving/Rotating 拖拽期间形状；真实鼠标观感列入手测）。
-// 右键菜单与 Create 对话框是模态的，其业务路径由 DataLayerSelfTest 的 EditorCore
-// 用例覆盖；菜单弹出本身列入人工手测。
-// 阶段4 追加：撤销/重做——真实 MainWindow 上合成 Ctrl+Z/Ctrl+Y（菜单快捷键接线），
-// 逐级撤销到底再逐级重做一致；菜单项可用性随栈状态；Inspector/视口随重建刷新；
-// 新命令清空 redo 区；newFile（fileReplaced）清栈。
-// 阶段5 追加：时间轴——打帧按钮、需求第 20 条弹窗询问（选是/选否两路径，
-// 模态弹窗用 QTimer 定时点按钮）、游标拖动实时联动视口与 Inspector、
-// 关键帧点选/拖动改时刻/Delete 删除 + Ctrl+Z/Ctrl+Y 撤销重做且游标处显示
-// 立即刷新、播放/暂停驱动游标推进、场次标签添加/双击改名/右键删除、
-// 关键帧拖出时长自动延长及撤销还原。
-// 阶段5 起视口/Inspector/方向键的对象变换修改走"游标时刻语义"（打关键帧，
-// 不改静态 transform）；既有拖拽/旋转用例的位置断言改为当前时刻显示值
-// （displayAt），静态 transform 保持不变另有断言。
-// 时间轴交互完善追加：时间轴 Dock 初始高度、点标尺选中游标 + ←/→ 步进 ±0.5s
-// （与游标拖拽吸附一致）、标尺拖拽 0.5s 吸附、关键帧 ←/→ 批量步进（撤销重做）、
-// 关键帧级 Ctrl+C/V（画布焦点，含对象语义仲裁）、场次标签选中/步进/拖动改时刻/
-// Delete 删除、点轨道联动对象选中、Esc 清空画布选择。
-// 阶段6 追加：标题栏 * 随编辑/保存/撤销变化、saveToPath/openFromPath 路径明确
-// 核心（损坏文件弹提示且数据不变）、askUnsaved/maybeCloseOrContinue 三选一门卫、
-// closeEvent 不保存关闭/取消保留、新建菜单过门卫。
-// 阶段7 追加：统一设置窗口（VSCode 风格，非模态单例）——菜单栏顶层"设置"项
-// 单击直达打开（旧舞台设置/偏好设置两个入口并入）、重复打开聚焦而非新建、
-// 分类切换、搜索过滤（命中/搜索中忽略分类分页/清空恢复/无匹配占位）；舞台尺寸
-// editingFinished 直改直提交（不入撤销栈、Ctrl+Z 只撤对象编辑）、非法值被控件
-// 钳制、新建/打开后控件回显同步；舞台颜色与三个偏好开关改动立即生效并跨实例
-// 持久化（QColorDialog 仍是模态子弹窗，沿用 QTimer 驱动）。
-// 阶段8 追加：启动页 StartDialog（非模态实例化直查控件，不经 exec）——MRU 列表
-// 行数与顺序（去重置顶）、搜索过滤命中/无匹配占位、单击条目即选 OpenPath、
-// 新建/空项目按钮、空列表占位；打开存档按钮走原生文件对话框列手测。
-// 阶段8 启动适配：MainWindow 构造不再自动加载任何文件（构造即默认空舞台），
-// 依赖示例存档的段落（main 初始/w2/w6）构造后显式 openFromPath 再继续断言。
-// QFileDialog 原生对话框 offscreen 不可驱动——文件对话框与重名覆盖确认列手测。
-// 阶段9 追加：窗口布局持久化（窗口1 改尺寸+浮动 Dock 关闭 → 窗口2 恢复一致；
-// 首次运行默认 1440×900 三栏；用例前后清空布局键沿用哨兵模式）、
-// 倍速下拉框"倍速"标注（speedLabel）与 ToolTip。
-// 关闭项目追加：文件菜单"关闭项目(&C)"——过未保存门卫后回启动页（门卫取消留在
-// 原项目且不弹启动页；启动页选空项目则运行时重置为默认空舞台、撤销栈清空、
-// 主窗口重新显示；不脏时直弹启动页无门卫弹窗；启动页取消 = 退出程序，列手测）。
-// 阶段10 追加：台下准备区——设置页"舞台与准备区"方块编辑器（PrepAreaCanvas）：
-// 右键空白新建（QMenu::exec 模态菜单经 QTimer 驱动）/ 合成拖拽松开单次提交
-// （50cm 吸附）/ 右键删除 / 选中联动属性行启用态与回显 / editingFinished 提交 /
-// 舞台方块不可拖；主视口只读渲染（背景层无图元）与 resetView 含准备区；
-// 画布与视口 grab 截图存档人工复核。
-// 阶段11 追加：设置页舞台分类重构为双侧布局（左画布 + 右 Inspector 双页栈）——
-// 选中切页（stageInspectorStack currentWidget + prepInspectorTitle 标题 + 行可见性）、
-// 准备区 X/Y 行 editingFinished 提交且与画布拖拽双向同步、准备区独立颜色
-// （prepColorButton 弹 QColorDialog，dirty 置位、不入撤销栈）、搜索"准备区"跨
-// Inspector 页命中重挂、清空后挂回原页顺序保持；存档 v3（示例存档 prep-001 显式
-// 色 / prep-002 派生态）；主视口按区颜色渲染截图；v2 旧档（prepAreas 无 color 键）
-// 真实打开派生色显示、另存回读为 v3 恒写 color。
-// 阶段11 追加（右键平移）：PrepAreaCanvas 右键按住拖拽 = 平移内容（同主视口
-// StageView：任意位置生效、握拳光标、越阈值才移动、内容随手、零提交零撤销、
-// 平移后吞掉 contextMenuEvent 不弹菜单——合成右键拖拽 + 补发合成 contextMenuEvent
-// 验证）；画布无滚动条，平移限界为内容包围盒始终与控件相交（疯狂拖拽不丢内容）；
-// 右键点击（未越阈值）仍弹菜单（新建/删除回归）。
-// 阶段12 追加：双帧选中态 + 幽灵与直线路径可视化（纯渲染，数据层零改动）——
-// 时间轴 Ctrl 加选同对象相邻两帧进入双帧态（EditorCore::activeSegment），
-// 主视口绘制前帧幽灵（不透明）+ 后帧幽灵（0.4）+ 直线白线（幽灵不参与命中/
-// 选中/显示值驱动）；加选不相邻/跨对象帧 = 替换为新单选；清除路径全覆盖
-// （点空白/单选他帧/轨道选中变化/播放开始/fileReplaced/命令提交后防御）。
-// 阶段13 追加：舞台道具基础对象 + 存档 v5——Create 对话框道具可选、创建
-// 默认矩形道具、Inspector 道具页（scale 绑定 delta 同步/standable/实际尺寸/
-// 编辑形状入口）、拖拽/框选/复制粘贴/打帧/双帧幽灵/删除/撤销重做全链路。
-// 阶段13 任务2 追加：形状编辑器（ShapeEditDialog 模态 QTimer 驱动）——四种
-// 基础形状生成/顶点拖拽吸附/右键边上加点保形/删点下限/边弧编辑/自交非法禁
-// 确定/取消零变更/确定提交一条命令入撤销栈。
-// 阶段13 任务3 追加：站立阻挡——拖路径点入屏风预览标红+松开拒绝回弹（数据
-// 不变零撤销条目）、改圆心角穿道具拒绝+Inspector 回弹、standable 切换不溯及、
-// 合法编辑不受阻；示例存档升 v5（2 个演示道具，其一 standable=false 三角形）。
-// 阶段13 修复追加（开发者实测漏洞）：位置变更类提交同样扫掠判定——统一收口
-// UpsertKeyframesCommand；视口拖拽入墙标红+回弹+零撤销条目、Inspector 数值
-// 提交被拒回弹、多选拖拽任一受阻整批拒绝、合法拖拽照常。
+// 交互自测（独立目标）：QTest 合成鼠标、键盘和拖放事件驱动真实 MainWindow。
+// 视口覆盖单选/Ctrl/框选、拖拽与网格吸附、多选移动、方向键、朝向手柄、指针反馈、
+// 快捷键和 Inspector；Hierarchy 覆盖双向同步、树形整理、环拒绝、级联删除与展开状态。
+// 时间轴覆盖打帧及询问、游标联动、关键帧/标签编辑与剪贴板、播放倍速、轨道选择、
+// 撤销重做和时长延长；对象变换遵循游标时刻语义，静态 transform 保持不变。
+// 文件与窗口覆盖 dirty 标题、打开/保存、未保存门卫、关闭项目、启动页 MRU、
+// 设置单例与搜索、偏好持久化、默认布局和布局恢复。
+// 设置页覆盖多舞台与准备区的新建/删除/拖动/改名/属性回显、50cm 吸附、右键平移及
+// 限界；主视口覆盖多轮廓、准备区只读渲染和 resetView，舞台与道具共用形状编辑器。
+// 双帧态覆盖幽灵与路径可视化；路径编辑覆盖选线/选点、类型、圆心角、加点保形、
+// 拖点、t 滑动及级联；道具覆盖完整编辑链路、形状合围和提交前扫掠阻挡。
+// 资源库覆盖窗口布局、图片导入预览、选中仲裁、另存复制；时间轴音频覆盖片段删除、
+// 撤销及丢失引用保留；旧版准备区、路径和道具存档验证迁移到当前 v8。
+// 模态菜单和对话框由 QTimer 驱动，非模态窗口直接查控件；真实模态拖拽手势、
+// 原生文件对话框、菜单观感及启动页取消退出列手测，截图保存供人工复核。
+// MainWindow 构造不自动加载文件，依赖示例存档的用例显式 openFromPath。
 //
 // 运行（Git Bash，项目根目录）：
 //   QT_QPA_PLATFORM=offscreen ./build/Debug/InteractionSelfTest.exe
-// 示例存档在 configure 时已拷入 exe 目录，自测经显式 openFromPath 加载 5 个对象。
+// 示例存档在 configure 时拷入 exe 目录；自测显式加载 7 个对象，含 2 个道具，
+// 其中一个道具为 standable=false 三角形。
 
 #include "business/EditorCore.h"
 #include "business/PathGeometry.h"
@@ -183,9 +119,8 @@ int main(int argc, char* argv[])
     window.resize(1600, 1000);
     window.show();
 
-    // 阶段8：MainWindow 构造不再自动加载任何文件（构造即默认空舞台）；
-    // 自测显式 openFromPath 复现原启动加载状态（成功 = 原自动加载的等价状态）。
-    // 先用 JsonStore 探针确认可读，避免失败时 openFromPath 弹模态框挂住 offscreen 自测
+    // MainWindow 构造为默认空舞台，自测显式加载示例存档；
+    // 先确认存档可读，避免失败时 openFromPath 弹模态框挂住 offscreen 自测。
     const QString demoPath =
         QCoreApplication::applicationDirPath() + QStringLiteral("/stage-demo.json");
     CHECK(JsonStore::load(demoPath).ok(), "启动适配：示例存档可读（configure 已拷入 exe 目录）");
@@ -209,13 +144,14 @@ int main(int argc, char* argv[])
     CHECK(scene, "中央组件为 StageView/StageScene");
 
     // 适配舞台视野：保证测试用到的场景坐标（含 (-600,800)）都在视口内
-    view->fitInView(scene->stageRect().adjusted(-150.0, -150.0, 150.0, 150.0),
+    view->fitInView(scene->stagePaths().first().boundingRect().adjusted(-150.0, -150.0,
+                                                                         150.0, 150.0),
                     Qt::KeepAspectRatio);
 
     QWidget* vp = view->viewport();
     const auto posOf = [view](const QPointF& scenePos) { return view->mapFromScene(scenePos); };
     const auto objectAt = [core](const QString& id) { return core->findObject(id); };
-    // 当前时刻显示值（插值结果）：阶段5 起对象变换修改打关键帧，静态 transform 不变
+    // 当前时刻显示值（插值结果）：对象变换修改打关键帧，静态 transform 不变
     const auto displayAt = [core](const QString& id) {
         Transform value;
         core->displayTransform(id, value);
@@ -223,15 +159,14 @@ int main(int argc, char* argv[])
     };
     const auto ids = [core]() { return core->selection()->selectedIds(); };
 
-    // 阶段5：对象变换修改默认会触发打帧询问弹窗；既有静态语义用例一律
-    // 视为"不再提示"（直接打帧），需求第 20 条弹窗路径在阶段5 段落单独覆盖
+    // 对象变换修改默认触发打帧询问；既有用例统一抑制提示，弹窗路径单独覆盖
     runtime->settings().setKeyframePromptSuppressed(true);
     // 网格间距/吸附距离是用户可调设置（QSettings 跨运行持久化）：复位默认值，
     // 保证拖拽吸附用例的 100cm/20cm 前提不受以往运行残留影响
     runtime->settings().setGridSizeCm(AppSettings::defaultGridSizeCm);
     runtime->settings().setSnapRangeCm(AppSettings::defaultSnapRangeCm);
 
-    // ---- 初始状态：示例存档 7 对象（阶段13 起含 2 个演示道具）、舞台不进 Hierarchy、无选中 ----
+    // ---- 初始状态：示例存档 7 对象（含 2 个道具）、舞台不进 Hierarchy、无选中 ----
     CHECK(runtime->fileData().objects.size() == 7, "启动加载示例存档（7 个对象，含 2 道具）");
     CHECK(tree->topLevelItemCount() == 7, "Hierarchy 平铺 7 个对象（舞台不列出）");
     CHECK(ids().isEmpty(), "初始无选中");
@@ -320,7 +255,7 @@ int main(int argc, char* argv[])
               "方向键微调每次 10cm（Right +10x，Down +10y）");
     }
 
-    // ---- 多选整体移动（吸附开：-310 吸到 -300，相对位置保持） ----
+    // ---- 点未选中对象拖动 + 多选整体移动（-310 吸到 -300，相对位置保持） ----
     const QPointF zsBefore(displayAt(QStringLiteral("actor-001")).x,
                            displayAt(QStringLiteral("actor-001")).y); // (465,245)
     const QPointF lsBefore(kLisi);
@@ -635,7 +570,6 @@ int main(int argc, char* argv[])
               "Hierarchy 空白处框选多行（王五+屏风1+屏风2+道具1+道具2）");
     }
 
-    // 点对象即选中（单选替换）
     QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
                       tree->visualItemRect(rowOf(QStringLiteral("screen-001"))).center());
     CHECK(ids() == QList<QString> { QStringLiteral("screen-001") }, "Hierarchy 点对象即选中");
@@ -761,7 +695,7 @@ int main(int argc, char* argv[])
     CHECK(tree->topLevelItemCount() == 4, "Hierarchy 树同步（只剩四顶层行）");
     CHECK(ids().isEmpty(), "级联删除后选中清空");
 
-    // ---- Create 对话框：四项（舞台道具阶段13 起可选），空对象可选 ----
+    // ---- Create 对话框：演员/屏风/空对象/舞台道具四项 ----
     // （对话框本身非模态实例化即可验证；两处右键菜单的模态弹出走手测）
     {
         CreateObjectDialog dialog;
@@ -780,7 +714,7 @@ int main(int argc, char* argv[])
         CHECK(dialog.selectedType() == ObjectType::Group, "空对象可选");
     }
 
-    // ---- 阶段4：撤销/重做（菜单快捷键接线 + 可用性 + 面板联动） ----
+    // ---- 撤销/重做（菜单快捷键接线 + 可用性 + 面板联动） ----
     QAction* undoAction = nullptr;
     QAction* redoAction = nullptr;
     for (QAction* action : window.findChildren<QAction*>()) {
@@ -868,7 +802,7 @@ int main(int argc, char* argv[])
     CHECK(!undoAction->isEnabled() && redoAction->isEnabled(),
           "撤销到底后：撤销项禁用、重做项启用");
 
-    // ==================== 阶段5：时间轴 ====================
+    // ==================== 时间轴 ====================
     auto* timeline = window.findChild<TimelineWidget*>();
     auto* canvas = window.findChild<QWidget*>(QStringLiteral("timelineCanvas"));
     auto* keyButton = window.findChild<QPushButton*>(QStringLiteral("keyframeButton"));
@@ -882,7 +816,7 @@ int main(int argc, char* argv[])
     TimelinePlayer* player = core->timelinePlayer();
     player->seekTo(0.0);
 
-    // 创建 2 个演员（验收场景：各打多个关键帧）
+    // 创建 2 个演员，各打多个关键帧
     CHECK(core->createObject(ObjectType::Actor, QPointF(0.0, 100.0)), "阶段5：创建演员甲");
     const QString actorA = runtime->fileData().objects.last().id;
     CHECK(core->createObject(ObjectType::Actor, QPointF(200.0, 100.0)), "阶段5：创建演员乙");
@@ -906,7 +840,7 @@ int main(int argc, char* argv[])
     core->selection()->clear();
     CHECK(!keyButton->isEnabled(), "打帧按钮：空选禁用");
 
-    // ---- 弹窗询问（需求第 20 条）：拖拽后选"是"打帧 ----
+    // ---- 弹窗询问：拖拽后选"是"打帧 ----
     player->seekTo(3.0);
     QTimer::singleShot(300, [] {
         if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
@@ -1061,7 +995,7 @@ int main(int argc, char* argv[])
     CHECK(speedCombo->currentIndex() == 3, "倍速设置联动下拉框（2×）");
     player->setSpeed(1.0);
 
-    // ---- 场次标签：添加 / 双击改名 / 右键删除 / 撤销 ----
+    // ---- 场次标签：添加 / 双击改名 / 业务删除 / 撤销（右键菜单手测） ----
     player->seekTo(6.0);
     addLabelButton->click();
     CHECK(runtime->fileData().timeline.labels.size() == 1
@@ -1240,7 +1174,7 @@ int main(int argc, char* argv[])
         CHECK(timeline->canvasPosFor(actorA, 1.0).x() > 0, "再点分组标题展开");
     }
 
-    // ==================== 阶段6：文件流程 / 未保存 * ====================
+    // ==================== 文件流程 / 未保存 * ====================
     // 模态弹窗用 QTimer 定时操作；QFileDialog 原生对话框 offscreen 不可驱动，列手测。
     // 路径明确的核心方法（saveToPath/openFromPath/askUnsaved/maybeCloseOrContinue）直调自测。
     QTemporaryDir tempDir;
@@ -1256,7 +1190,7 @@ int main(int argc, char* argv[])
         MainWindow w2;
         w2.show();
         QTest::qWaitForWindowExposed(&w2);
-        // 阶段8：构造即空舞台，标题栏断言依赖示例存档 → 显式加载（探针确认可读，避免弹窗挂住）
+        // 标题栏断言依赖示例存档，显式加载并先确认可读，避免弹窗挂住
         const QString demoPath2 =
             QCoreApplication::applicationDirPath() + QStringLiteral("/stage-demo.json");
         CHECK(JsonStore::load(demoPath2).ok(), "阶段6：示例存档可读");
@@ -1312,7 +1246,7 @@ int main(int argc, char* argv[])
         // openFromPath 成功：替换数据、* 消失、撤销栈清空
         const QString otherPath = tempDir.filePath(QStringLiteral("stage6-other.json"));
         FileData other = FileData::createDefault();
-        other.stage.width = 2000.0;
+        other.stages.first().shape = rectangleShape(2000.0, 800.0);
         CHECK(JsonStore::save(otherPath, other).ok, "阶段6：写入另一存档");
         CHECK(w2.openFromPath(otherPath), "openFromPath 成功");
         CHECK(runtime2->fileData() == other && runtime2->currentFilePath() == otherPath,
@@ -1422,7 +1356,7 @@ int main(int argc, char* argv[])
         CHECK(!modalAppeared && !w5.isVisible(), "closeEvent：不脏直接关闭、无弹窗");
     }
 
-    // ==================== 阶段7：统一设置窗口（VSCode 风格，非模态单例） ====================
+    // ==================== 统一设置窗口（VSCode 风格，非模态单例） ====================
     // ---- 菜单入口：菜单栏顶层"设置"项单击直达；旧入口并入；重复打开聚焦复用 ----
     QAction* settingsAction = nullptr;
     bool oldEntriesGone = true;
@@ -1464,17 +1398,17 @@ int main(int argc, char* argv[])
     CHECK(navTree->currentRow() == 0, "重复打开定位回“舞台”分类");
 
     // ---- 分类切换：右侧显示对应分类设置行 ----
-    auto* widthSpin = settingsWin->findChild<QDoubleSpinBox*>(QStringLiteral("stageWidthSpin"));
+    auto* stageXSpin = settingsWin->findChild<QDoubleSpinBox*>(QStringLiteral("stageXSpin"));
     auto* promptCheck = settingsWin->findChild<QCheckBox*>(QStringLiteral("keyframePromptCheck"));
-    CHECK(widthSpin && promptCheck, "舞台/时间轴设置行控件存在");
+    CHECK(stageXSpin && promptCheck, "舞台/时间轴设置行控件存在");
     navTree->setCurrentRow(2);
     CHECK(pageStack->currentWidget()->objectName() == QStringLiteral("settingsTimelinePage")
               && promptCheck->isVisible(),
           "点分类切换到“时间轴”页（打帧询问行可见）");
     navTree->setCurrentRow(0);
     CHECK(pageStack->currentWidget()->objectName() == QStringLiteral("settingsStagePage")
-              && widthSpin->isVisible() && !promptCheck->isVisible(),
-          "切回“舞台”页（宽度行可见、时间轴行隐藏）");
+              && stageXSpin->isVisible() && !promptCheck->isVisible(),
+          "切回“舞台”页（X 行可见、时间轴行隐藏）");
     settingsWin->grab().save(
         QDir::temp().absoluteFilePath(QStringLiteral("stage7-settings-stage.png")));
 
@@ -1492,7 +1426,7 @@ int main(int argc, char* argv[])
     CHECK(snapCheck->isVisible() && visibleCheck->isVisible() && gridSizeSpin->isVisible()
               && snapRangeSpin->isVisible(),
           "搜索“网格”命中画布全部四行（跨分类；含标题/描述匹配）");
-    CHECK(!widthSpin->isVisible() && !promptCheck->isVisible(), "不匹配的行隐藏");
+    CHECK(!stageXSpin->isVisible() && !promptCheck->isVisible(), "不匹配的行隐藏");
     CHECK(!noMatchLabel->isVisible(), "有匹配时占位提示隐藏");
     settingsWin->grab().save(
         QDir::temp().absoluteFilePath(QStringLiteral("stage7-settings-search.png")));
@@ -1501,7 +1435,7 @@ int main(int argc, char* argv[])
           "搜索中忽略分类分页（停留结果页）");
     searchEdit->setText(QStringLiteral("不存在的设置项xyz"));
     CHECK(noMatchLabel->isVisible(), "无匹配时显示占位提示");
-    CHECK(!snapCheck->isVisible() && !widthSpin->isVisible() && !promptCheck->isVisible(),
+    CHECK(!snapCheck->isVisible() && !stageXSpin->isVisible() && !promptCheck->isVisible(),
           "无匹配时全部设置行隐藏");
     searchEdit->clear();
     CHECK(pageStack->currentWidget()->objectName() == QStringLiteral("settingsTimelinePage"),
@@ -1515,7 +1449,7 @@ int main(int argc, char* argv[])
         MainWindow w6;
         w6.show();
         QTest::qWaitForWindowExposed(&w6);
-        // 阶段8：构造即空舞台，舞台回显断言依赖示例存档（1500×900/偏移 100）→ 显式加载
+        // 舞台回显依赖示例旧档迁移后的 1500×900 轮廓与中心 (100,450)，显式加载
         const QString demoPath6 =
             QCoreApplication::applicationDirPath() + QStringLiteral("/stage-demo.json");
         CHECK(JsonStore::load(demoPath6).ok(), "阶段7：示例存档可读");
@@ -1542,23 +1476,29 @@ int main(int argc, char* argv[])
         CHECK(settingsAction6, "阶段7：新窗口“设置”菜单项存在");
         settingsAction6->trigger();
         SettingsWindow* sw6 = w6.findChild<SettingsWindow*>();
-        auto* widthSpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("stageWidthSpin"));
-        auto* depthSpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("stageDepthSpin"));
-        auto* offsetSpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("stageOffsetSpin"));
+        auto* nameEdit6 = sw6->findChild<QLineEdit*>(QStringLiteral("stageNameEdit"));
+        auto* xSpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("stageXSpin"));
+        auto* ySpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("stageYSpin"));
+        auto* shapeButton6 = sw6->findChild<QPushButton*>(QStringLiteral("stageShapeButton"));
         auto* colorButton6 = sw6->findChild<QPushButton*>(QStringLiteral("stageColorButton"));
         auto* snapCheck6 = sw6->findChild<QCheckBox*>(QStringLiteral("gridSnapCheck"));
         auto* visibleCheck6 = sw6->findChild<QCheckBox*>(QStringLiteral("gridVisibleCheck"));
         auto* promptCheck6 = sw6->findChild<QCheckBox*>(QStringLiteral("keyframePromptCheck"));
         auto* gridSizeSpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("gridSizeSpin"));
         auto* snapRangeSpin6 = sw6->findChild<QDoubleSpinBox*>(QStringLiteral("snapRangeSpin"));
-        CHECK(sw6 && widthSpin6 && depthSpin6 && offsetSpin6 && colorButton6 && snapCheck6
+        CHECK(sw6 && nameEdit6 && xSpin6 && ySpin6 && shapeButton6 && colorButton6 && snapCheck6
                   && visibleCheck6 && promptCheck6 && gridSizeSpin6 && snapRangeSpin6,
               "阶段7：设置窗口全部控件装配完整");
 
-        // 回显当前舞台（示例存档 1500×900，偏移 100）
-        CHECK(near(widthSpin6->value(), 1500.0, 0.01) && near(depthSpin6->value(), 900.0, 0.01)
-                  && near(offsetSpin6->value(), 100.0, 0.01),
-              "设置窗口回显当前舞台尺寸");
+        // 回显迁移后的当前舞台（旧 1500×900/偏移 100 → 中心 (100,450)）
+        CHECK(nameEdit6->text() == QStringLiteral("舞台1")
+                  && near(xSpin6->value(), 100.0, 0.01)
+                  && near(ySpin6->value(), 450.0, 0.01)
+                  && near(PathGeometry::shapeBounds(runtime6->fileData().stages.first().shape).width(),
+                          1500.0, 0.01)
+                  && near(PathGeometry::shapeBounds(runtime6->fileData().stages.first().shape).height(),
+                          900.0, 0.01),
+              "设置窗口回显当前舞台名称、位置与轮廓尺寸");
 
         // ---- 舞台颜色：选中立即生效并持久化，不弄脏文件、不产生撤销条目 ----
         const QColor colorBefore = settings6.stageColor();
@@ -1581,20 +1521,24 @@ int main(int argc, char* argv[])
               "舞台颜色是软件设置：不弄脏文件、不产生撤销条目");
         CHECK(colorButton6->text() == newColor.name(), "色块按钮随选择刷新");
 
-        // ---- 舞台尺寸：setValue 不即时提交，editingFinished 才直改直提交 ----
-        widthSpin6->setValue(2000.0);
-        depthSpin6->setValue(1500.0);
-        offsetSpin6->setValue(50.0);
-        CHECK(runtime6->fileData().stage == StageData({ 1500.0, 900.0, 100.0 }),
+        // ---- 舞台位置：setValue 不即时提交，editingFinished 才直改直提交 ----
+        const StageData originalStage6 = runtime6->fileData().stages.first();
+        xSpin6->setValue(200.0);
+        ySpin6->setValue(650.0);
+        CHECK(runtime6->fileData().stages.first() == originalStage6,
               "setValue 不即时提交（等 editingFinished）");
         // 回车/失焦均汇于 editingFinished，自测直接触发该信号
-        widthSpin6->editingFinished();
-        CHECK(runtime6->fileData().stage == StageData({ 2000.0, 1500.0, 50.0 }),
-              "editingFinished 提交舞台尺寸（直改直提交）");
-        CHECK(near(scene6->stageRect().width(), 2000.0, 0.001)
-                  && near(scene6->stageRect().height(), 1500.0, 0.001)
-                  && near(scene6->stageRect().left(), 50.0 - 1000.0, 0.001),
-              "StageScene 舞台矩形随 fileDataChanged 立即重建");
+        xSpin6->editingFinished();
+        StageData movedStage6 = originalStage6;
+        movedStage6.x = 200.0;
+        movedStage6.y = 650.0;
+        CHECK(runtime6->fileData().stages.first() == movedStage6,
+              "editingFinished 同时提交舞台 X/Y（直改直提交）");
+        CHECK(scene6->stagePaths().size() == 1
+                  && scene6->stagePaths().first()
+                      == PathGeometry::shapePath(movedStage6.shape)
+                             .translated(movedStage6.x, movedStage6.y),
+              "StageScene 舞台轮廓随 fileDataChanged 立即重建");
         CHECK(runtime6->isDirty() && w6.isWindowModified(),
               "舞台修改弄脏文件（标题栏 * 出现）");
         CHECK(!core6->canUndo(), "舞台修改不产生撤销条目（canUndo 不变）");
@@ -1603,44 +1547,50 @@ int main(int argc, char* argv[])
         int fileSignals = 0;
         QObject::connect(runtime6, &RuntimeData::fileDataChanged, runtime6,
                          [&fileSignals] { ++fileSignals; });
-        widthSpin6->editingFinished();
+        xSpin6->editingFinished();
         CHECK(fileSignals == 0, "值无变更时 editingFinished 不提交");
 
-        // 非法值被控件范围钳制（业务层宽/深 ≤ 0 拒绝由 DataLayerSelfTest 覆盖）
-        widthSpin6->setValue(0.0);
-        CHECK(near(widthSpin6->value(), 1.0, 0.001), "宽下限 1.0：非法值被控件钳制");
-        widthSpin6->setValue(2000.0); // 恢复与数据一致
+        // 非法值被控件范围钳制
+        xSpin6->setValue(100001.0);
+        CHECK(near(xSpin6->value(), 100000.0, 0.001), "X 上限 100000：非法值被控件钳制");
+        xSpin6->setValue(200.0); // 恢复与数据一致
 
         // Ctrl+Z 只撤销对象编辑，舞台值保持
         CHECK(core6->createObject(ObjectType::Actor, QPointF(0.0, 0.0)), "创建演员入撤销栈");
         const qsizetype objCount6 = runtime6->fileData().objects.size();
-        depthSpin6->setValue(1600.0);
-        depthSpin6->editingFinished();
-        CHECK(near(runtime6->fileData().stage.depth, 1600.0, 0.001) && core6->canUndo(),
+        ySpin6->setValue(700.0);
+        ySpin6->editingFinished();
+        movedStage6.y = 700.0;
+        CHECK(runtime6->fileData().stages.first() == movedStage6 && core6->canUndo(),
               "入栈后再改舞台");
         w6.activateWindow();
         QTest::qWaitForWindowActive(&w6);
         view6->setFocus();
         QTest::keyClick(view6, Qt::Key_Z, Qt::ControlModifier);
         CHECK(runtime6->fileData().objects.size() == objCount6 - 1, "Ctrl+Z 撤销对象创建");
-        CHECK(runtime6->fileData().stage == StageData({ 2000.0, 1600.0, 50.0 }),
+        CHECK(runtime6->fileData().stages.first() == movedStage6,
               "Ctrl+Z 不影响舞台值");
         CHECK(!core6->canUndo(), "撤销后栈空（无舞台条目残留）");
 
         // 新建/打开文件后窗口控件回显同步（窗口保持打开）
         const QString otherPath = tempDir.filePath(QStringLiteral("stage7-other.json"));
         FileData other = FileData::createDefault();
-        other.stage = { 2400.0, 1800.0, -250.0 };
+        other.stages.first().name = QStringLiteral("另一舞台");
+        other.stages.first().x = 2400.0;
+        other.stages.first().y = 1800.0;
+        other.stages.first().shape = rectangleShape(2400.0, 1800.0);
         CHECK(JsonStore::save(otherPath, other).ok, "阶段7：写入另一存档");
         CHECK(w6.openFromPath(otherPath), "打开另一存档");
-        CHECK(near(widthSpin6->value(), 2400.0, 0.01) && near(depthSpin6->value(), 1800.0, 0.01)
-                  && near(offsetSpin6->value(), -250.0, 0.01),
+        CHECK(nameEdit6->text() == QStringLiteral("另一舞台")
+                  && near(xSpin6->value(), 2400.0, 0.01)
+                  && near(ySpin6->value(), 1800.0, 0.01),
               "打开文件后设置窗口回显同步");
         CHECK(!runtime6->isDirty(), "打开成功后 * 消失");
         runtime6->newFile();
-        CHECK(near(widthSpin6->value(), 1200.0, 0.01) && near(depthSpin6->value(), 800.0, 0.01)
-                  && near(offsetSpin6->value(), 0.0, 0.01),
-              "新建后回显默认舞台（1200×800，偏移 0）");
+        CHECK(nameEdit6->text() == QStringLiteral("舞台1")
+                  && near(xSpin6->value(), 0.0, 0.01)
+                  && near(ySpin6->value(), 400.0, 0.01),
+              "新建后回显默认舞台（舞台1，位置 0/400）");
 
         // ---- 画布/时间轴行：checkbox toggled 即写设置 + 显示网格发重绘信号 ----
         int gridSignals = 0;
@@ -1698,7 +1648,7 @@ int main(int argc, char* argv[])
     }
     CHECK(gridMenuItemGone, "“显示网格”收进设置窗口，设置菜单不再重复");
 
-    // ==================== 阶段8：启动页 StartDialog（非模态实例化直查控件，不经 exec） ====================
+    // ==================== 启动页 StartDialog（非模态实例化直查控件，不经 exec） ====================
     // MRU 哨兵经 AppSettings 直写（与启动页同一 QSettings 存储）；
     // 用例结尾清空哨兵，避免残留影响下次运行
     {
@@ -1797,7 +1747,7 @@ int main(int argc, char* argv[])
         CHECK(settings.recentFiles().isEmpty(), "阶段8：用例结尾清理 MRU 哨兵");
     }
 
-    // ==================== 阶段9：窗口布局持久化 + 倍速标注 ====================
+    // ==================== 窗口布局持久化 + 倍速标注 ====================
     // ---- 倍速下拉框标注：speedLabel 文本"倍速"，speedCombo ToolTip"播放速度" ----
     {
         auto* speedLabel9 = window.findChild<QLabel*>(QStringLiteral("speedLabel"));
@@ -1948,7 +1898,7 @@ int main(int argc, char* argv[])
               "关闭项目：不脏直回启动页（无门卫弹窗）");
     }
 
-    // ============ 阶段10/11：台下准备区（设置页方块编辑器 + Inspector 双侧布局） ============
+    // ============ 多舞台与准备区（设置页方块编辑器 + Inspector 双侧布局） ============
     {
         // 干净起点：新窗口 + 默认空舞台（1200×800，无准备区）
         MainWindow w12;
@@ -1966,7 +1916,10 @@ int main(int argc, char* argv[])
         settingsAction12->trigger();
         SettingsWindow* sw12 = w12.findChild<SettingsWindow*>();
         auto* canvas12 = sw12->findChild<PrepAreaCanvas*>(QStringLiteral("prepAreaCanvas"));
-        auto* widthSpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("stageWidthSpin"));
+        auto* nameEdit12 = sw12->findChild<QLineEdit*>(QStringLiteral("stageNameEdit"));
+        auto* xSpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("stageXSpin"));
+        auto* ySpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("stageYSpin"));
+        auto* shapeButton12 = sw12->findChild<QPushButton*>(QStringLiteral("stageShapeButton"));
         auto* colorButton12 = sw12->findChild<QPushButton*>(QStringLiteral("stageColorButton"));
         auto* prepWidthSpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("prepWidthSpin"));
         auto* prepHeightSpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("prepHeightSpin"));
@@ -1977,26 +1930,29 @@ int main(int argc, char* argv[])
         auto* prepXSpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("prepXSpin"));
         auto* prepYSpin12 = sw12->findChild<QDoubleSpinBox*>(QStringLiteral("prepYSpin"));
         auto* prepColorButton12 = sw12->findChild<QPushButton*>(QStringLiteral("prepColorButton"));
-        CHECK(canvas12 && widthSpin12 && colorButton12 && prepWidthSpin12 && prepHeightSpin12
-                  && inspectorTitle12 && inspectorStack12 && stagePage12 && prepPage12
-                  && prepXSpin12 && prepYSpin12 && prepColorButton12,
-              "阶段11：方块编辑器 + Inspector 双侧布局（标题/双页栈/准备区五行）装配完整");
+        CHECK(canvas12 && nameEdit12 && xSpin12 && ySpin12 && shapeButton12 && colorButton12
+                  && prepWidthSpin12 && prepHeightSpin12 && inspectorTitle12 && inspectorStack12
+                  && stagePage12 && prepPage12 && prepXSpin12 && prepYSpin12 && prepColorButton12,
+              "阶段11：方块编辑器 + Inspector 双侧布局（标题/双页栈/舞台与准备区行）装配完整");
 
-        // 初始选中舞台 → Inspector 显示舞台属性页（标题"舞台"），准备区页隐藏
-        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageBlockId(),
+        // 初始选中舞台 → Inspector 显示舞台属性页（标题 = 舞台名），准备区页隐藏
+        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageKey(QStringLiteral("stage-001")),
               "阶段10：初始选中舞台方块");
         CHECK(inspectorStack12->currentWidget() == stagePage12
-                  && inspectorTitle12->text() == QStringLiteral("舞台"),
+                  && inspectorTitle12->text() == QStringLiteral("舞台1"),
               "阶段11：选中舞台 → Inspector 切舞台属性页");
-        CHECK(widthSpin12->isVisible() && !prepWidthSpin12->isVisible()
+        CHECK(nameEdit12->isVisible() && xSpin12->isVisible() && ySpin12->isVisible()
+                  && shapeButton12->isVisible() && !prepWidthSpin12->isVisible()
                   && !prepXSpin12->isVisible() && !prepColorButton12->isVisible(),
               "阶段11：舞台页行可见、准备区页行不可见");
-        CHECK(near(widthSpin12->value(), 1200.0, 0.01),
-              "阶段11：舞台页回显当前舞台值（默认 1200 宽）");
+        CHECK(nameEdit12->text() == QStringLiteral("舞台1")
+                  && near(xSpin12->value(), 0.0, 0.01)
+                  && near(ySpin12->value(), 400.0, 0.01),
+              "阶段11：舞台页回显当前舞台名称与位置");
 
         // 由舞台方块像素矩形（场景 1200×800，左上 (-600,0)）推导画布当前缩放/原点，
         // 供"落点 ≈ 右键处"容差断言（像素取整误差远小于 50cm 吸附网格）
-        const QRect stagePx12 = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId());
+        const QRect stagePx12 = canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001")));
         CHECK(!stagePx12.isEmpty(), "阶段10：自测钩子 blockRectFor 返回舞台像素矩形");
         const double scale12 = stagePx12.width() / 1200.0;
         const QPointF origin12 = QPointF(stagePx12.left(), stagePx12.top())
@@ -2011,15 +1967,19 @@ int main(int argc, char* argv[])
                          [&fileSignals12] { ++fileSignals12; });
 
         // ---- 右键空白 → 新建准备区（QMenu::exec 模态菜单经 QTimer 驱动） ----
-        // offscreen 下 QAction::trigger 不会让 exec 返回；实测可用路径 =
-        // setActiveAction + 回车（与手写菜单探针验证一致）
+        // offscreen 下 QAction::trigger 不会让 exec 返回，改用 setActiveAction + 回车。
         const auto pickFirstMenuAction = [] {
             if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
                 menu->setActiveAction(menu->actions().first());
                 QTest::keyClick(menu, Qt::Key_Return);
             }
         };
-        QTimer::singleShot(200, pickFirstMenuAction);
+        QTimer::singleShot(200, [] {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                menu->setActiveAction(menu->actions().at(1)); // 新建准备区
+                QTest::keyClick(menu, Qt::Key_Return);
+            }
+        });
         // 舞台方块居中绘制、四周留边 ≥24px：底边中点下方必为空白
         const QPoint blankPos12(canvas12->width() / 2, canvas12->height() - 8);
         QContextMenuEvent blankEvt(QContextMenuEvent::Mouse, blankPos12,
@@ -2038,7 +1998,8 @@ int main(int argc, char* argv[])
                   "阶段10：新建落在右键处（吸附容差内）");
         }
         // 新建后自动选中 → Inspector 切准备区属性页并回显 X/Y/宽/高
-        CHECK(canvas12->selectedBlockId() == runtime12->fileData().prepAreas.first().id,
+        CHECK(canvas12->selectedBlockId()
+                  == PrepAreaCanvas::prepKey(runtime12->fileData().prepAreas.first().id),
               "阶段10：新建后自动选中新准备区");
         CHECK(inspectorStack12->currentWidget() == prepPage12
                   && inspectorTitle12->text() == QStringLiteral("准备区1"),
@@ -2052,7 +2013,7 @@ int main(int argc, char* argv[])
                   "阶段11：选中准备区回显 X/Y/宽/高");
         }
         CHECK(prepWidthSpin12->isVisible() && prepXSpin12->isVisible()
-                  && !widthSpin12->isVisible(),
+                  && !xSpin12->isVisible(),
               "阶段11：准备区页行可见、舞台页行不可见");
         CHECK(prepColorButton12->text().contains(QStringLiteral("跟随舞台色")),
               "阶段11：派生态准备区色块标注“跟随舞台色”");
@@ -2060,10 +2021,10 @@ int main(int argc, char* argv[])
         // ---- 合成拖拽：拖动中不提交（本地预览），松开单次提交且坐标吸附 ----
         const QString prepId12 = runtime12->fileData().prepAreas.first().id;
         const PrepAreaData beforeDrag = runtime12->fileData().prepAreas.first();
-        const QRect prepPx12 = canvas12->blockRectFor(prepId12);
+        const QRect prepPx12 = canvas12->blockRectFor(PrepAreaCanvas::prepKey(prepId12));
         CHECK(!prepPx12.isEmpty(), "阶段10：准备区方块像素矩形可求");
         // 新建后内容包围盒已变（画布变换重算）：按当前舞台像素矩形重推导变换
-        const QRect stagePxNow = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId());
+        const QRect stagePxNow = canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001")));
         const double scaleNow = stagePxNow.width() / 1200.0;
         const QPointF originNow = QPointF(stagePxNow.left(), stagePxNow.top())
             - QPointF(-600.0, 0.0) * scaleNow;
@@ -2108,7 +2069,7 @@ int main(int argc, char* argv[])
               "阶段10：提交后数值行回显同步");
         CHECK(!core12->canUndo(), "阶段10：准备区数值调整不产生撤销条目");
 
-        // ---- X/Y 数值行（阶段11）：editingFinished 提交且画布方块位置同步更新 ----
+        // ---- X/Y 数值行：editingFinished 提交且画布方块位置同步更新 ----
         {
             const PrepAreaData& area = runtime12->fileData().prepAreas.first();
             prepXSpin12->setValue(area.x + 250.0); // 保持 50cm 网格上的整齐值
@@ -2120,20 +2081,20 @@ int main(int argc, char* argv[])
         CHECK(expectedX12 == prepXSpin12->value() && expectedY12 == prepYSpin12->value(),
               "阶段11：editingFinished 提交准备区 X/Y（直改直提交）");
         {
-            // 画布方块中心应移到新坐标：提交后包围盒可能变化，按当前舞台矩形重推导
-            const QRect stagePxSync = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId());
+            // 提交后按当前舞台轮廓包围盒重新定位画布方块中心。
+            const QRect stagePxSync = canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001")));
             const double scaleSync = stagePxSync.width() / 1200.0;
             const QPointF originSync = QPointF(stagePxSync.left(), stagePxSync.top())
                 - QPointF(-600.0, 0.0) * scaleSync;
             const QPointF expectedPx = originSync + QPointF(expectedX12, expectedY12) * scaleSync;
-            const QPointF actualPx = canvas12->blockRectFor(prepId12).center();
+            const QPointF actualPx = canvas12->blockRectFor(PrepAreaCanvas::prepKey(prepId12)).center();
             CHECK(qAbs(actualPx.x() - expectedPx.x()) <= 3.0
                       && qAbs(actualPx.y() - expectedPx.y()) <= 3.0,
                   "阶段11：X/Y 提交后画布方块位置同步更新");
         }
         CHECK(!core12->canUndo(), "阶段11：准备区 X/Y 调整不产生撤销条目");
 
-        // ---- 准备区颜色（阶段11）：色块按钮弹 QColorDialog，直改直提交 ----
+        // ---- 准备区颜色：色块按钮弹 QColorDialog，直改直提交 ----
         // 先存盘复位 dirty，验证颜色改动独立置位
         const QString preColorPath = tempDir.filePath(QStringLiteral("stage11-precolor.json"));
         CHECK(w12.saveToPath(preColorPath) && !runtime12->isDirty(),
@@ -2160,18 +2121,18 @@ int main(int argc, char* argv[])
 
         // ---- 选中舞台方块：Inspector 切回舞台属性页 ----
         QTest::mouseClick(canvas12, Qt::LeftButton, Qt::NoModifier,
-                          canvas12->blockRectFor(PrepAreaCanvas::stageBlockId()).center());
-        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageBlockId(),
+                          canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001"))).center());
+        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageKey(QStringLiteral("stage-001")),
               "阶段10：点击舞台方块选中舞台");
         CHECK(inspectorStack12->currentWidget() == stagePage12
-                  && inspectorTitle12->text() == QStringLiteral("舞台")
-                  && widthSpin12->isVisible() && !prepWidthSpin12->isVisible(),
+                  && inspectorTitle12->text() == QStringLiteral("舞台1")
+                  && xSpin12->isVisible() && !prepWidthSpin12->isVisible(),
               "阶段11：点舞台方块 Inspector 切回舞台属性页");
 
         // ---- 右键平移（同主视口 StageView）：任意位置右键按住平移内容，零提交 ----
         // 按在准备区方块上也平移（主视口语义：不按命中区分），不改变选中、不动数据
-        const QRect stagePxPan = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId());
-        const QRect prepPxPan = canvas12->blockRectFor(prepId12);
+        const QRect stagePxPan = canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001")));
+        const QRect prepPxPan = canvas12->blockRectFor(PrepAreaCanvas::prepKey(prepId12));
         CHECK(!stagePxPan.isEmpty() && !prepPxPan.isEmpty(),
               "阶段11：平移前方块像素矩形可求");
         const PrepAreaData prepBeforePan = runtime12->fileData().prepAreas.first();
@@ -2180,17 +2141,17 @@ int main(int argc, char* argv[])
         QTest::mousePress(canvas12, Qt::RightButton, Qt::NoModifier, panPress);
         CHECK(canvas12->cursor().shape() == Qt::ClosedHandCursor,
               "阶段11：右键按下进入平移光标（仿主视口握拳）");
-        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageBlockId(),
+        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageKey(QStringLiteral("stage-001")),
               "阶段11：右键平移不改变选中（按在方块上也不选中）");
         QTest::mouseMove(canvas12, panPress + QPoint(40, 25)); // 越过拖动阈值
         QTest::mouseMove(canvas12, panPress + QPoint(80, 50));
         CHECK(fileSignals12 == signalsBeforePan, "阶段11：右键平移中零提交");
         {
             // 拖动期间内容随手移动：方块像素偏移 ≈ 拖拽增量（blockRectFor 钩子）
-            const QPoint stageDelta = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId())
+            const QPoint stageDelta = canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001")))
                                           .topLeft()
                 - stagePxPan.topLeft();
-            const QPoint prepDelta = canvas12->blockRectFor(prepId12).topLeft()
+            const QPoint prepDelta = canvas12->blockRectFor(PrepAreaCanvas::prepKey(prepId12)).topLeft()
                 - prepPxPan.topLeft();
             CHECK(qAbs(stageDelta.x() - 80) <= 1 && qAbs(stageDelta.y() - 50) <= 1
                       && qAbs(prepDelta.x() - 80) <= 1 && qAbs(prepDelta.y() - 50) <= 1,
@@ -2225,20 +2186,33 @@ int main(int argc, char* argv[])
         canvas12->grab().save(
             QDir::temp().absoluteFilePath(QStringLiteral("stage11-settings-canvas-pan.png")));
 
-        // ---- 舞台方块不可拖：左键拖后数据不变、无提交 ----
-        const StageData stageBefore12 = runtime12->fileData().stage;
+        // ---- 舞台方块可拖：拖动中零提交，松开单次提交并吸附 50cm ----
+        const StageData stageBefore12 = runtime12->fileData().stages.first();
         const int signalsBeforeStageDrag = fileSignals12;
-        const QRect stagePxDrag = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId());
+        const QRect stagePxDrag = canvas12->blockRectFor(
+            PrepAreaCanvas::stageKey(QStringLiteral("stage-001")));
         QTest::mousePress(canvas12, Qt::LeftButton, Qt::NoModifier, stagePxDrag.center());
+        QTest::mouseMove(canvas12, stagePxDrag.center() + QPoint(40, 20));
         QTest::mouseMove(canvas12, stagePxDrag.center() + QPoint(80, 40));
+        CHECK(fileSignals12 == signalsBeforeStageDrag
+                  && runtime12->fileData().stages.first() == stageBefore12,
+              "多舞台：舞台拖动中仅本地预览、零提交");
         QTest::mouseRelease(canvas12, Qt::LeftButton, Qt::NoModifier,
                             stagePxDrag.center() + QPoint(80, 40));
-        CHECK(runtime12->fileData().stage == stageBefore12
-                  && fileSignals12 == signalsBeforeStageDrag,
-              "阶段10：舞台方块不响应拖动（centerOffset 不变、无提交）");
+        const StageData& stageAfterDrag12 = runtime12->fileData().stages.first();
+        CHECK(fileSignals12 == signalsBeforeStageDrag + 1
+                  && (stageAfterDrag12.x != stageBefore12.x
+                      || stageAfterDrag12.y != stageBefore12.y)
+                  && std::fmod(stageAfterDrag12.x, 50.0) == 0.0
+                  && std::fmod(stageAfterDrag12.y, 50.0) == 0.0,
+              "多舞台：舞台拖拽松开单次提交且吸附 50cm");
+        CHECK(near(xSpin12->value(), stageAfterDrag12.x, 0.01)
+                  && near(ySpin12->value(), stageAfterDrag12.y, 0.01),
+              "多舞台：拖拽后舞台 X/Y 属性行回显同步");
+        CHECK(!core12->canUndo(), "多舞台：舞台拖拽不产生撤销条目");
 
         // ---- 右键准备区 → 删除（QTimer 驱动菜单）；右键点击（未拖拽）不抑制菜单 ----
-        const QRect prepPxDel = canvas12->blockRectFor(prepId12);
+        const QRect prepPxDel = canvas12->blockRectFor(PrepAreaCanvas::prepKey(prepId12));
         QTest::mouseClick(canvas12, Qt::RightButton, Qt::NoModifier, prepPxDel.center());
         QTimer::singleShot(200, pickFirstMenuAction); // “删除”
         QContextMenuEvent prepEvt(QContextMenuEvent::Mouse, prepPxDel.center(),
@@ -2246,29 +2220,33 @@ int main(int argc, char* argv[])
         QApplication::sendEvent(canvas12, &prepEvt);
         CHECK(runtime12->fileData().prepAreas.isEmpty(),
               "阶段10：右键准备区删除后列表清空（右键点击仍弹菜单）");
-        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageBlockId(),
+        CHECK(canvas12->selectedBlockId() == PrepAreaCanvas::stageKey(QStringLiteral("stage-001")),
               "阶段10：删除后选中回落舞台");
         CHECK(inspectorStack12->currentWidget() == stagePage12
-                  && inspectorTitle12->text() == QStringLiteral("舞台"),
+                  && inspectorTitle12->text() == QStringLiteral("舞台1"),
               "阶段11：删除后 Inspector 回落舞台属性页");
 
-        // ---- 右键舞台方块：无菜单 ----
-        bool popupAppeared12 = false;
-        QTimer popupGuard12;
-        popupGuard12.setSingleShot(true);
-        QObject::connect(&popupGuard12, &QTimer::timeout, [&popupAppeared12] {
-            if (QWidget* popup = QApplication::activePopupWidget()) {
-                popupAppeared12 = true;
-                popup->close(); // 防御：不应出现菜单，出现则关闭避免卡住
+        // ---- 最后一个舞台：右键仍有删除菜单，但删除项禁用且数据不变 ----
+        bool lastStageMenuSeen12 = false;
+        const QList<StageData> stagesBeforeLastDelete12 = runtime12->fileData().stages;
+        const int signalsBeforeLastDelete12 = fileSignals12;
+        QTimer::singleShot(200, [&lastStageMenuSeen12] {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                lastStageMenuSeen12 = menu->actions().size() == 1
+                    && menu->actions().first()->text() == QStringLiteral("删除舞台")
+                    && !menu->actions().first()->isEnabled();
+                menu->close();
             }
         });
-        popupGuard12.start(200);
-        const QRect stagePxMenu = canvas12->blockRectFor(PrepAreaCanvas::stageBlockId());
+        const QRect stagePxMenu = canvas12->blockRectFor(
+            PrepAreaCanvas::stageKey(QStringLiteral("stage-001")));
         QContextMenuEvent stageEvt(QContextMenuEvent::Mouse, stagePxMenu.center(),
                                    canvas12->mapToGlobal(stagePxMenu.center()));
         QApplication::sendEvent(canvas12, &stageEvt);
-        popupGuard12.stop(); // 未弹菜单则取消守卫定时器
-        CHECK(!popupAppeared12, "阶段10：右键舞台方块无菜单");
+        CHECK(lastStageMenuSeen12, "多舞台：最后一个舞台的删除菜单项禁用");
+        CHECK(runtime12->fileData().stages == stagesBeforeLastDelete12
+                  && fileSignals12 == signalsBeforeLastDelete12 && !core12->canUndo(),
+              "多舞台：删除下限守住最后一个舞台（零变更）");
 
         // ---- 平移限界（画布无滚动条，等效主视口滚动条范围限界）：疯狂拖拽也不能
         // 把内容推出控件视野（内容包围盒始终与控件保持相交） ----
@@ -2278,7 +2256,7 @@ int main(int argc, char* argv[])
             QTest::mouseMove(canvas12, QPoint(10, 10) + QPoint(4000, 3000));
             QTest::mouseRelease(canvas12, Qt::RightButton, Qt::NoModifier,
                                 QPoint(10, 10) + QPoint(4000, 3000));
-            CHECK(canvas12->blockRectFor(PrepAreaCanvas::stageBlockId())
+            CHECK(canvas12->blockRectFor(PrepAreaCanvas::stageKey(QStringLiteral("stage-001")))
                       .intersects(canvas12->rect()),
                   "阶段11：平移限界——内容不会被推出控件视野");
             CHECK(fileSignals12 == signalsBeforeClamp, "阶段11：限界平移同样零提交");
@@ -2288,7 +2266,7 @@ int main(int argc, char* argv[])
             QApplication::sendEvent(canvas12, &clampEvt);
         }
 
-        // ---- 搜索跨 Inspector 页（阶段11）：命中重挂进结果页，清空挂回原页顺序保持 ----
+        // ---- 搜索跨 Inspector 页：命中重挂进结果页，清空挂回原页顺序保持 ----
         auto* searchEdit12 = sw12->findChild<QLineEdit*>(QStringLiteral("settingsSearchEdit"));
         searchEdit12->setText(QStringLiteral("准备区"));
         CHECK(prepXSpin12->isVisible() && prepYSpin12->isVisible()
@@ -2306,14 +2284,238 @@ int main(int argc, char* argv[])
             const int ic = prepLayout12->indexOf(prepColorButton12->parentWidget());
             CHECK(ix >= 0 && ix < iy && iy < iw && iw < ih && ih < ic,
                   "阶段11：清空搜索后准备区行挂回原页且顺序保持（X/Y/宽/高/颜色）");
-            CHECK(stageLayout12 && stageLayout12->indexOf(widthSpin12->parentWidget()) >= 0,
+            CHECK(stageLayout12 && stageLayout12->indexOf(nameEdit12->parentWidget()) >= 0
+                      && stageLayout12->indexOf(xSpin12->parentWidget()) >= 0
+                      && stageLayout12->indexOf(ySpin12->parentWidget()) >= 0
+                      && stageLayout12->indexOf(shapeButton12->parentWidget()) >= 0,
                   "阶段11：清空搜索后舞台行挂回舞台属性页");
         }
 
         sw12->close();
     }
 
-    // ---- 主视口只读渲染 + 按区颜色 + resetView 含准备区（示例存档 v3） ----
+    {
+        MainWindow w24;
+        w24.show();
+        QTest::qWaitForWindowExposed(&w24);
+        auto* core24 = w24.findChild<EditorCore*>();
+        auto* runtime24 = w24.findChild<RuntimeData*>();
+        auto* view24 = qobject_cast<StageView*>(w24.centralWidget());
+        auto* scene24 = qobject_cast<StageScene*>(view24->scene());
+        QAction* settingsAction24 = nullptr;
+        for (QAction* action : w24.findChildren<QAction*>()) {
+            if (action->text() == QStringLiteral("设置(&T)"))
+                settingsAction24 = action;
+        }
+        settingsAction24->trigger();
+        SettingsWindow* sw24 = w24.findChild<SettingsWindow*>();
+        auto* canvas24 = sw24->findChild<PrepAreaCanvas*>(QStringLiteral("prepAreaCanvas"));
+        auto* nameEdit24 = sw24->findChild<QLineEdit*>(QStringLiteral("stageNameEdit"));
+        auto* xSpin24 = sw24->findChild<QDoubleSpinBox*>(QStringLiteral("stageXSpin"));
+        auto* ySpin24 = sw24->findChild<QDoubleSpinBox*>(QStringLiteral("stageYSpin"));
+        auto* shapeButton24 = sw24->findChild<QPushButton*>(QStringLiteral("stageShapeButton"));
+        auto* inspectorTitle24 = sw24->findChild<QLabel*>(QStringLiteral("prepInspectorTitle"));
+        CHECK(core24 && runtime24 && scene24 && canvas24 && nameEdit24 && xSpin24 && ySpin24
+                  && shapeButton24 && inspectorTitle24,
+              "多舞台：窗口与设置页控件装配完整");
+
+        const QString firstStageId24 = runtime24->fileData().stages.first().id;
+        const QString firstStageKey24 = PrepAreaCanvas::stageKey(firstStageId24);
+        CHECK(runtime24->fileData().stages.size() == 1 && scene24->stagePaths().size() == 1
+                  && canvas24->selectedBlockId() == firstStageKey24,
+              "多舞台：默认一个舞台并选中类型键 stage:<id>");
+
+        int fileSignals24 = 0;
+        QObject::connect(runtime24, &RuntimeData::fileDataChanged, runtime24,
+                         [&fileSignals24] { ++fileSignals24; });
+        bool createMenuSeen24 = false;
+        QTimer::singleShot(200, [&createMenuSeen24] {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                createMenuSeen24 = menu->actions().size() == 2
+                    && menu->actions().at(0)->text() == QStringLiteral("新建舞台")
+                    && menu->actions().at(1)->text() == QStringLiteral("新建准备区");
+                menu->setActiveAction(menu->actions().first());
+                QTest::keyClick(menu, Qt::Key_Return);
+            }
+        });
+        const QPoint blankPos24(canvas24->width() / 2, canvas24->height() - 8);
+        QContextMenuEvent createStageEvt24(QContextMenuEvent::Mouse, blankPos24,
+                                           canvas24->mapToGlobal(blankPos24));
+        QApplication::sendEvent(canvas24, &createStageEvt24);
+        CHECK(createMenuSeen24 && runtime24->fileData().stages.size() == 2,
+              "多舞台：右键空白选择“新建舞台”新增舞台");
+        const StageData secondInitial24 = runtime24->fileData().stages.last();
+        const QString secondStageId24 = secondInitial24.id;
+        const QString secondStageKey24 = PrepAreaCanvas::stageKey(secondStageId24);
+        CHECK(secondStageId24 == QStringLiteral("stage-002")
+                  && secondInitial24.name == QStringLiteral("舞台2")
+                  && secondInitial24.shape == rectangleShape(1200.0, 800.0)
+                  && std::fmod(secondInitial24.x, 50.0) == 0.0
+                  && std::fmod(secondInitial24.y, 50.0) == 0.0,
+              "多舞台：新建生成唯一 id/名称、默认轮廓与 50cm 吸附位置");
+        CHECK(canvas24->selectedBlockId() == secondStageKey24
+                  && inspectorTitle24->text() == QStringLiteral("舞台2")
+                  && nameEdit24->text() == QStringLiteral("舞台2")
+                  && near(xSpin24->value(), secondInitial24.x, 0.01)
+                  && near(ySpin24->value(), secondInitial24.y, 0.01),
+              "多舞台：新建后选中新舞台并回显属性");
+        CHECK(!core24->canUndo(), "多舞台：新建舞台直改直提交、不入撤销栈");
+
+        const QRect firstRect24 = canvas24->blockRectFor(firstStageKey24);
+        QTest::mouseClick(canvas24, Qt::LeftButton, Qt::NoModifier,
+                          firstRect24.topLeft() + QPoint(8, 8));
+        CHECK(canvas24->selectedBlockId() == firstStageKey24
+                  && nameEdit24->text() == QStringLiteral("舞台1"),
+              "多舞台：点击切换到第一个舞台");
+        QTest::mouseClick(canvas24, Qt::LeftButton, Qt::NoModifier,
+                          canvas24->blockRectFor(secondStageKey24).center());
+        CHECK(canvas24->selectedBlockId() == secondStageKey24
+                  && nameEdit24->text() == QStringLiteral("舞台2"),
+              "多舞台：点击切回第二个舞台");
+
+        nameEdit24->setText(QStringLiteral("  副舞台  "));
+        nameEdit24->editingFinished();
+        CHECK(core24->findStage(secondStageId24)->name == QStringLiteral("副舞台")
+                  && inspectorTitle24->text() == QStringLiteral("副舞台"),
+              "多舞台：舞台改名 trim 后提交并刷新标题");
+        const int signalsBeforeDuplicate24 = fileSignals24;
+        nameEdit24->setText(QStringLiteral("舞台1"));
+        nameEdit24->editingFinished();
+        CHECK(core24->findStage(secondStageId24)->name == QStringLiteral("副舞台")
+                  && nameEdit24->text() == QStringLiteral("副舞台")
+                  && inspectorTitle24->text() == QStringLiteral("副舞台")
+                  && fileSignals24 == signalsBeforeDuplicate24,
+              "多舞台：重名拒绝且名称输入框与标题回弹、零提交");
+
+        const StageData beforePosition24 = *core24->findStage(secondStageId24);
+        const int signalsBeforePosition24 = fileSignals24;
+        xSpin24->setValue(123.4);
+        ySpin24->setValue(-56.7);
+        CHECK(*core24->findStage(secondStageId24) == beforePosition24,
+              "多舞台：舞台 X/Y setValue 不即时提交");
+        ySpin24->editingFinished();
+        StageData positioned24 = beforePosition24;
+        positioned24.x = 123.4;
+        positioned24.y = -56.7;
+        CHECK(*core24->findStage(secondStageId24) == positioned24
+                  && fileSignals24 == signalsBeforePosition24 + 1,
+              "多舞台：editingFinished 一次提交当前舞台 X/Y");
+        CHECK(!core24->canUndo(), "多舞台：位置数值提交不入撤销栈");
+
+        const QList<QPainterPath> paths24 = scene24->stagePaths();
+        bool pathsMatch24 = paths24.size() == runtime24->fileData().stages.size();
+        QRectF expectedContent24;
+        bool firstBounds24 = true;
+        for (qsizetype i = 0; pathsMatch24 && i < paths24.size(); ++i) {
+            const StageData& stage = runtime24->fileData().stages.at(i);
+            pathsMatch24 = paths24.at(i)
+                == PathGeometry::shapePath(stage.shape).translated(stage.x, stage.y);
+            const QRectF bounds = paths24.at(i).boundingRect();
+            expectedContent24 = firstBounds24 ? bounds : expectedContent24.united(bounds);
+            firstBounds24 = false;
+        }
+        CHECK(pathsMatch24 && paths24.size() == 2,
+              "多舞台：StageScene 按 stages 顺序生成多个独立轮廓");
+        CHECK(!firstBounds24 && scene24->contentRect() == expectedContent24,
+              "多舞台：contentRect 为多个舞台轮廓的并集");
+
+        const StageData beforeStageDrag24 = *core24->findStage(secondStageId24);
+        const int signalsBeforeStageDrag24 = fileSignals24;
+        const QRect secondRectDrag24 = canvas24->blockRectFor(secondStageKey24);
+        QTest::mousePress(canvas24, Qt::LeftButton, Qt::NoModifier, secondRectDrag24.center());
+        QTest::mouseMove(canvas24, secondRectDrag24.center() + QPoint(45, 25));
+        QTest::mouseMove(canvas24, secondRectDrag24.center() + QPoint(90, 50));
+        CHECK(*core24->findStage(secondStageId24) == beforeStageDrag24
+                  && fileSignals24 == signalsBeforeStageDrag24,
+              "多舞台：拖动第二个舞台中数据不变、零提交");
+        QTest::mouseRelease(canvas24, Qt::LeftButton, Qt::NoModifier,
+                            secondRectDrag24.center() + QPoint(90, 50));
+        const StageData afterStageDrag24 = *core24->findStage(secondStageId24);
+        CHECK(fileSignals24 == signalsBeforeStageDrag24 + 1
+                  && (afterStageDrag24.x != beforeStageDrag24.x
+                      || afterStageDrag24.y != beforeStageDrag24.y)
+                  && std::fmod(afterStageDrag24.x, 50.0) == 0.0
+                  && std::fmod(afterStageDrag24.y, 50.0) == 0.0
+                  && near(xSpin24->value(), afterStageDrag24.x, 0.01)
+                  && near(ySpin24->value(), afterStageDrag24.y, 0.01),
+              "多舞台：第二个舞台拖拽单次吸附提交并同步属性行");
+
+        bool deleteMenuSeen24 = false;
+        QTimer::singleShot(200, [&deleteMenuSeen24] {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                deleteMenuSeen24 = menu->actions().size() == 1
+                    && menu->actions().first()->text() == QStringLiteral("删除舞台")
+                    && menu->actions().first()->isEnabled();
+                menu->setActiveAction(menu->actions().first());
+                QTest::keyClick(menu, Qt::Key_Return);
+            }
+        });
+        const QPoint secondDeletePos24 = canvas24->blockRectFor(secondStageKey24).center();
+        QContextMenuEvent deleteStageEvt24(QContextMenuEvent::Mouse, secondDeletePos24,
+                                           canvas24->mapToGlobal(secondDeletePos24));
+        QApplication::sendEvent(canvas24, &deleteStageEvt24);
+        CHECK(deleteMenuSeen24 && runtime24->fileData().stages.size() == 1
+                  && core24->findStage(secondStageId24) == nullptr
+                  && canvas24->selectedBlockId() == firstStageKey24
+                  && nameEdit24->text() == QStringLiteral("舞台1"),
+              "多舞台：右键删除选中舞台并回落选中剩余舞台");
+
+        const PropShape rectTemplate24 = rectangleShape(1200.0, 800.0);
+        const PropShape triangleTemplate24 {
+            { { -600.0, 320.0 }, { 600.0, 320.0 }, { 0.0, -480.0 } },
+            { 0.0, 0.0, 0.0 }
+        };
+        bool shapeDialogSeen24 = false;
+        QTimer::singleShot(200, [&shapeDialogSeen24, &rectTemplate24, &triangleTemplate24] {
+            if (auto* dialog =
+                    qobject_cast<ShapeEditDialog*>(QApplication::activeModalWidget())) {
+                shapeDialogSeen24 = true;
+                dialog->findChild<QPushButton*>(QStringLiteral("templateRectButton"))->click();
+                CHECK(dialog->currentShape() == rectTemplate24,
+                      "多舞台：ShapeEditDialog 矩形模板采用 1200×800 当前舞台尺寸");
+                dialog->findChild<QPushButton*>(QStringLiteral("templateTriangleButton"))->click();
+                CHECK(dialog->currentShape() == triangleTemplate24,
+                      "多舞台：ShapeEditDialog 三角形模板按当前舞台尺寸缩放");
+                dialog->findChild<QPushButton*>(QStringLiteral("shapeOkButton"))->click();
+            }
+        });
+        shapeButton24->click();
+        CHECK(shapeDialogSeen24 && core24->findStage(firstStageId24)->shape == triangleTemplate24,
+              "多舞台：舞台形状确定后提交到当前 StageData");
+        CHECK(scene24->stagePaths().size() == 1
+                  && scene24->stagePaths().first()
+                      == PathGeometry::shapePath(triangleTemplate24)
+                             .translated(core24->findStage(firstStageId24)->x,
+                                         core24->findStage(firstStageId24)->y),
+              "多舞台：确定后 StageScene 舞台轮廓同步重建");
+        CHECK(!core24->canUndo(), "多舞台：舞台形状提交不入撤销栈");
+
+        const FileData beforeCancel24 = runtime24->fileData();
+        const int signalsBeforeCancel24 = fileSignals24;
+        const PropShape circleTemplate24 {
+            { { 400.0, 0.0 }, { -400.0, 0.0 } }, { -180.0, -180.0 }
+        };
+        bool cancelDialogSeen24 = false;
+        QTimer::singleShot(200, [&cancelDialogSeen24, &circleTemplate24, &triangleTemplate24] {
+            if (auto* dialog =
+                    qobject_cast<ShapeEditDialog*>(QApplication::activeModalWidget())) {
+                cancelDialogSeen24 = true;
+                CHECK(dialog->currentShape() == triangleTemplate24,
+                      "多舞台：再次打开舞台形状编辑器回显已提交形状");
+                dialog->findChild<QPushButton*>(QStringLiteral("templateCircleButton"))->click();
+                CHECK(dialog->currentShape() == circleTemplate24,
+                      "多舞台：圆形模板半径取 1200×800 模板短边的一半");
+                dialog->findChild<QPushButton*>(QStringLiteral("shapeCancelButton"))->click();
+            }
+        });
+        shapeButton24->click();
+        CHECK(cancelDialogSeen24 && runtime24->fileData() == beforeCancel24
+                  && fileSignals24 == signalsBeforeCancel24 && !core24->canUndo(),
+              "多舞台：舞台形状取消零变更、零提交");
+        sw24->close();
+    }
+
+    // ---- 主视口只读渲染、按区颜色与 resetView 含准备区（示例旧档） ----
     {
         MainWindow w13;
         w13.show();
@@ -2322,7 +2524,7 @@ int main(int argc, char* argv[])
         auto* runtime13 = w13.findChild<RuntimeData*>();
         auto* view13 = qobject_cast<StageView*>(w13.centralWidget());
         auto* scene13 = qobject_cast<StageScene*>(view13->scene());
-        CHECK(runtime13->fileData().version == kFileDataVersion, "阶段14：示例存档迁移后版本号 v7");
+        CHECK(runtime13->fileData().version == kFileDataVersion, "阶段14：示例存档迁移后版本号 v8");
         CHECK(runtime13->fileData().prepAreas.size() == 2, "阶段10：示例存档含 2 个准备区");
         CHECK(runtime13->fileData().prepAreas.at(0).color == QColor(QStringLiteral("#d35400")),
               "阶段11：示例存档 prep-001 显式独立色");
@@ -2330,8 +2532,10 @@ int main(int argc, char* argv[])
               "阶段11：示例存档 prep-002 不写 color（派生态）");
 
         // 内容包围盒含准备区：左外侧准备区把左缘推到舞台之外、台下准备区推出底缘
-        CHECK(scene13->contentRect().left() < scene13->stageRect().left()
-                  && scene13->contentRect().bottom() > scene13->stageRect().bottom(),
+        CHECK(scene13->stagePaths().size() == 1, "多舞台：示例旧档迁移为一个舞台轮廓");
+        const QRectF stageBounds13 = scene13->stagePaths().first().boundingRect();
+        CHECK(scene13->contentRect().left() < stageBounds13.left()
+                  && scene13->contentRect().bottom() > stageBounds13.bottom(),
               "阶段10：contentRect = 舞台 ∪ 准备区包围盒");
         CHECK(scene13->sceneRect().contains(scene13->contentRect()),
               "阶段10：sceneRect 外扩余量覆盖全部准备区");
@@ -2340,7 +2544,7 @@ int main(int argc, char* argv[])
               "阶段10：准备区不可选中（背景层无图元）");
 
         // resetView 视野中心 = 内容包围盒中心（含准备区，≠ 舞台中心）
-        CHECK(scene13->contentRect().center() != scene13->stageRect().center(),
+        CHECK(scene13->contentRect().center() != stageBounds13.center(),
               "阶段10：内容中心 ≠ 舞台中心（准备区参与视野定位）");
         view13->resetView();
         const QPoint viewCenter13 = view13->mapFromScene(scene13->contentRect().center());
@@ -2349,13 +2553,13 @@ int main(int argc, char* argv[])
                   && qAbs(viewCenter13.y() - vpCenter13.y()) <= 2,
               "阶段10：resetView 视野中心对准内容包围盒中心");
 
-        // 视口截图存档人工复核（阶段11：prep-001 独立色 / prep-002 派生色 + 名称标签）
+        // 视口截图人工复核：prep-001 独立色 / prep-002 派生色 + 名称标签
         view13->fitInView(scene13->contentRect().adjusted(-80.0, -80.0, 80.0, 80.0),
                           Qt::KeepAspectRatio);
         view13->grab().save(
             QDir::temp().absoluteFilePath(QStringLiteral("stage11-viewport-prepareas.png")));
 
-        // ---- 设置页 Inspector（阶段11）：点舞台/准备区方块切页回显 ----
+        // ---- 设置页 Inspector：点舞台/准备区方块切页回显 ----
         QAction* settingsAction13 = nullptr;
         for (QAction* action : w13.findChildren<QAction*>()) {
             if (action->text() == QStringLiteral("设置(&T)"))
@@ -2368,33 +2572,35 @@ int main(int argc, char* argv[])
         auto* inspectorTitle13 = sw13->findChild<QLabel*>(QStringLiteral("prepInspectorTitle"));
         auto* stagePage13 = sw13->findChild<QWidget*>(QStringLiteral("stagePropsPage"));
         auto* prepPage13 = sw13->findChild<QWidget*>(QStringLiteral("prepPropsPage"));
-        auto* widthSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("stageWidthSpin"));
-        auto* depthSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("stageDepthSpin"));
-        auto* offsetSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("stageOffsetSpin"));
+        auto* nameEdit13 = sw13->findChild<QLineEdit*>(QStringLiteral("stageNameEdit"));
+        auto* xSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("stageXSpin"));
+        auto* ySpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("stageYSpin"));
+        auto* shapeButton13 = sw13->findChild<QPushButton*>(QStringLiteral("stageShapeButton"));
         auto* prepXSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("prepXSpin"));
         auto* prepYSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("prepYSpin"));
         auto* prepWidthSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("prepWidthSpin"));
         auto* prepHeightSpin13 = sw13->findChild<QDoubleSpinBox*>(QStringLiteral("prepHeightSpin"));
         auto* prepColorButton13 = sw13->findChild<QPushButton*>(QStringLiteral("prepColorButton"));
         CHECK(canvas13 && inspectorStack13 && inspectorTitle13 && stagePage13 && prepPage13
-                  && widthSpin13 && depthSpin13 && offsetSpin13 && prepXSpin13 && prepYSpin13
-                  && prepWidthSpin13 && prepHeightSpin13 && prepColorButton13,
+                  && nameEdit13 && xSpin13 && ySpin13 && shapeButton13 && prepXSpin13
+                  && prepYSpin13 && prepWidthSpin13 && prepHeightSpin13 && prepColorButton13,
               "阶段11：示例存档窗口的设置页 Inspector 装配完整");
 
-        // 点舞台方块 → 舞台属性页回显示例存档值（1500×900 / 偏移 100）
+        // 点舞台方块 → 舞台属性页回显迁移后的名称与中心位置
         QTest::mouseClick(canvas13, Qt::LeftButton, Qt::NoModifier,
-                          canvas13->blockRectFor(PrepAreaCanvas::stageBlockId()).center());
+                          canvas13->blockRectFor(
+                              PrepAreaCanvas::stageKey(QStringLiteral("stage-001"))).center());
         CHECK(inspectorStack13->currentWidget() == stagePage13
-                  && inspectorTitle13->text() == QStringLiteral("舞台"),
+                  && inspectorTitle13->text() == QStringLiteral("舞台1"),
               "阶段11：点舞台方块 → Inspector 切舞台属性页");
-        CHECK(near(widthSpin13->value(), 1500.0, 0.01)
-                  && near(depthSpin13->value(), 900.0, 0.01)
-                  && near(offsetSpin13->value(), 100.0, 0.01),
-              "阶段11：点舞台 → 舞台页回显示例存档值");
+        CHECK(nameEdit13->text() == QStringLiteral("舞台1")
+                  && near(xSpin13->value(), 100.0, 0.01)
+                  && near(ySpin13->value(), 450.0, 0.01),
+              "阶段11：点舞台 → 舞台页回显迁移后的名称与位置");
 
         // 点准备区1（独立色）→ 准备区页回显 X/Y/宽/高 + 色块显示色值
         QTest::mouseClick(canvas13, Qt::LeftButton, Qt::NoModifier,
-                          canvas13->blockRectFor(QStringLiteral("prep-001")).center());
+                          canvas13->blockRectFor(PrepAreaCanvas::prepKey(QStringLiteral("prep-001"))).center());
         CHECK(inspectorStack13->currentWidget() == prepPage13
                   && inspectorTitle13->text() == QStringLiteral("准备区1"),
               "阶段11：点准备区方块 → Inspector 切准备区属性页");
@@ -2408,7 +2614,7 @@ int main(int argc, char* argv[])
 
         // 点准备区2（派生态）→ 色块标注“跟随舞台色”
         QTest::mouseClick(canvas13, Qt::LeftButton, Qt::NoModifier,
-                          canvas13->blockRectFor(QStringLiteral("prep-002")).center());
+                          canvas13->blockRectFor(PrepAreaCanvas::prepKey(QStringLiteral("prep-002"))).center());
         CHECK(inspectorTitle13->text() == QStringLiteral("准备区2")
                   && near(prepXSpin13->value(), 0.0, 0.01)
                   && near(prepYSpin13->value(), 1150.0, 0.01)
@@ -2424,7 +2630,7 @@ int main(int argc, char* argv[])
         sw13->close();
     }
 
-    // ---- v1 旧存档兼容实测（真实 MainWindow::openFromPath 打开路径） ----
+    // ---- v1 旧档经 MainWindow::openFromPath 打开并迁移到当前 v8 ----
     {
         // 真实构造 version=1、无 prepAreas 节点的 JSON 存档
         const QString v1Path = tempDir.filePath(QStringLiteral("stage10-v1-legacy.json"));
@@ -2451,24 +2657,25 @@ int main(int argc, char* argv[])
         auto* view14 = qobject_cast<StageView*>(w14.centralWidget());
         auto* scene14 = qobject_cast<StageScene*>(view14->scene());
         CHECK(runtime14->fileData().prepAreas.isEmpty(), "阶段10：v1 迁移后无准备区");
-        CHECK(scene14->contentRect() == scene14->stageRect(),
-              "阶段10：v1 存档 contentRect 退化为舞台矩形");
+        CHECK(scene14->stagePaths().size() == 1
+                  && scene14->contentRect() == scene14->stagePaths().first().boundingRect(),
+              "阶段10：v1 存档 contentRect 退化为唯一舞台轮廓包围盒");
 
-        // 保存后回读为 v3 格式（含恒写的 prepAreas 空数组）
+        // 另存为当前 v8，回读确认恒写 prepAreas 空数组
         const QString v2Path = tempDir.filePath(QStringLiteral("stage10-v1-resaved.json"));
         CHECK(w14.saveToPath(v2Path), "阶段10：v1 存档另存成功");
         QFile f2(v2Path);
         CHECK(f2.open(QIODevice::ReadOnly), "阶段10：回读另存文件");
         const QJsonDocument doc = QJsonDocument::fromJson(f2.readAll());
         CHECK(doc.object().value(QStringLiteral("version")).toDouble() == kFileDataVersion,
-              "阶段14：保存后版本号升为 v7");
+              "阶段14：保存后版本号升为 v8");
         CHECK(doc.object().contains(QStringLiteral("prepAreas"))
                   && doc.object().value(QStringLiteral("prepAreas")).isArray(),
               "阶段10：保存后恒写 prepAreas 数组（空也写 []）");
         CHECK(!runtime14->isDirty(), "阶段10：另存后干净");
     }
 
-    // ---- v2 旧存档兼容实测（阶段11：prepAreas 元素无 color 键 → 派生态） ----
+    // ---- v2 旧档真实打开并迁移到当前 v8：prepAreas 无 color 键 → 派生态 ----
     {
         // 真实构造 version=2、prepAreas 无 color 键的 JSON 存档
         const QString v2LegacyPath = tempDir.filePath(QStringLiteral("stage11-v2-legacy.json"));
@@ -2491,14 +2698,14 @@ int main(int argc, char* argv[])
         QTest::qWaitForWindowExposed(&w15);
         CHECK(w15.openFromPath(v2LegacyPath), "阶段11：v2 旧存档（prepAreas 无 color 键）打开成功");
         auto* runtime15 = w15.findChild<RuntimeData*>();
-        CHECK(runtime15->fileData().version == kFileDataVersion, "阶段14：v2 迁移后版本号升为 v7");
+        CHECK(runtime15->fileData().version == kFileDataVersion, "阶段14：v2 迁移后版本号升为 v8");
         CHECK(runtime15->fileData().prepAreas.size() == 2, "阶段11：v2 迁移后准备区保留");
         bool allDerived15 = true;
         for (const PrepAreaData& area : runtime15->fileData().prepAreas)
             allDerived15 = allDerived15 && !area.color.isValid();
         CHECK(allDerived15, "阶段11：v2 迁移准备区全部派生态（视觉零变化）");
 
-        // 视口截图存档人工复核（v2 旧档准备区显示派生色 = 与阶段10 观感一致）
+        // 截图人工复核：v2 旧档准备区使用派生色，观感与引入 color 前一致
         auto* view15 = qobject_cast<StageView*>(w15.centralWidget());
         auto* scene15 = qobject_cast<StageScene*>(view15->scene());
         view15->fitInView(scene15->contentRect().adjusted(-80.0, -80.0, 80.0, 80.0),
@@ -2506,14 +2713,14 @@ int main(int argc, char* argv[])
         view15->grab().save(
             QDir::temp().absoluteFilePath(QStringLiteral("stage11-v2-legacy-viewport.png")));
 
-        // 另存回读为 v3 格式：prepAreas 元素恒写 color 键（派生态 → 空串）
+        // 另存为当前 v8：prepAreas 元素恒写 color 键（派生态 → 空串）
         const QString v3Path = tempDir.filePath(QStringLiteral("stage11-v2-resaved.json"));
         CHECK(w15.saveToPath(v3Path), "阶段11：v2 存档另存成功");
         QFile f3(v3Path);
         CHECK(f3.open(QIODevice::ReadOnly), "阶段11：回读另存文件");
         const QJsonObject root15 = QJsonDocument::fromJson(f3.readAll()).object();
         CHECK(root15.value(QStringLiteral("version")).toDouble() == kFileDataVersion,
-              "阶段14：另存后版本号升为 v7");
+              "阶段14：另存后版本号升为 v8");
         const QJsonArray areas15 = root15.value(QStringLiteral("prepAreas")).toArray();
         bool allHaveColorKey = areas15.size() == 2;
         for (const QJsonValue& entry : areas15)
@@ -2526,7 +2733,7 @@ int main(int argc, char* argv[])
         CHECK(!runtime15->isDirty(), "阶段11：另存后干净");
     }
 
-    // ---- v3 旧存档兼容实测（阶段12 任务3：无 paths 键 → 全线直线、视觉零变化） ----
+    // ---- v3 旧档真实打开并迁移到当前 v8：无 paths 键 → 全部直线、视觉零变化 ----
     {
         // 真实构造 version=3、无 paths 节点、演员带关键帧的 JSON 存档
         const QString v3LegacyPath = tempDir.filePath(QStringLiteral("stage12-v3-legacy.json"));
@@ -2557,7 +2764,7 @@ int main(int argc, char* argv[])
         QTest::qWaitForWindowExposed(&w17b);
         CHECK(w17b.openFromPath(v3LegacyPath), "阶段12：v3 旧存档（无 paths 键）打开成功");
         auto* runtime17b = w17b.findChild<RuntimeData*>();
-        CHECK(runtime17b->fileData().version == kFileDataVersion, "阶段14：v3 迁移后版本号升为 v7");
+        CHECK(runtime17b->fileData().version == kFileDataVersion, "阶段14：v3 迁移后版本号升为 v8");
         CHECK(runtime17b->fileData().paths.isEmpty(),
               "阶段12：v3 迁移后无路径（全部直线）");
         // 视觉零变化：段中点插值 = 直线匀速中点（与无路径旧行为逐位一致）
@@ -2568,21 +2775,21 @@ int main(int argc, char* argv[])
                   && near(mid.rotation, 45.0, 1e-9),
               "阶段12：v3 旧档段中点 = 直线匀速中点（无路径渲染差异）");
 
-        // 另存回读为 v4 格式且含 paths 键（空数组）
+        // 另存为当前 v8，回读确认恒写 paths 空数组
         const QString v4Path = tempDir.filePath(QStringLiteral("stage12-v3-resaved.json"));
         CHECK(w17b.saveToPath(v4Path), "阶段12：v3 存档另存成功");
         QFile f4(v4Path);
         CHECK(f4.open(QIODevice::ReadOnly), "阶段12：回读另存文件");
         const QJsonObject root17b = QJsonDocument::fromJson(f4.readAll()).object();
         CHECK(root17b.value(QStringLiteral("version")).toDouble() == kFileDataVersion,
-              "阶段14：另存后版本号升为 v7");
+              "阶段14：另存后版本号升为 v8");
         CHECK(root17b.contains(QStringLiteral("paths"))
                   && root17b.value(QStringLiteral("paths")).isArray(),
               "阶段12：另存后恒写 paths 数组（空也写 []）");
         CHECK(!runtime17b->isDirty(), "阶段12：另存后干净");
     }
 
-    // ==================== 阶段12：双帧选中态 + 幽灵与直线路径可视化（纯渲染） ====================
+    // ==================== 双帧选中态 + 幽灵与直线路径可视化（纯渲染） ====================
     {
         MainWindow w16;
         w16.show();
@@ -2630,7 +2837,7 @@ int main(int argc, char* argv[])
                     o.pos[slot] = stageItem->pos();
                     o.rotation[slot] = stageItem->rotation();
                 } else if (auto* pathItem = dynamic_cast<QGraphicsPathItem*>(item)) {
-                    // 路径折线（阶段12 起直线/弧线统一为 QGraphicsPathItem）
+                    // 直线/弧线路径折线统一为 QGraphicsPathItem
                     o.hasLine = true;
                     const QPainterPath& path = pathItem->path();
                     o.line = QLineF(
@@ -2776,7 +2983,7 @@ int main(int argc, char* argv[])
         }
     }
 
-    // ============ 阶段12 任务2：路径编辑（点选白线/Inspector 路径页/加点/拖点/级联） ============
+    // ============ 路径编辑（点选白线/Inspector 路径页/加点/拖点/级联） ============
     {
         MainWindow w17;
         w17.show();
@@ -3034,7 +3241,7 @@ int main(int argc, char* argv[])
         runtime17->settings().setGridSnapEnabled(true);
     }
 
-    // ==================== 阶段13：舞台道具基础对象（创建/Inspector/全链路） ====================
+    // ==================== 舞台道具基础对象（创建/Inspector/全链路） ====================
     {
         MainWindow w18;
         w18.show();
@@ -3139,12 +3346,11 @@ int main(int argc, char* argv[])
                   && near(core18->findObject(propId18)->scaleX, 2.5, 0.001),
               "阶段13：绑定后 Y 增 0.5 → X 同步增 0.5（delta 同步）");
 
-        // standable 复选框
         propStandable18->setChecked(false);
         CHECK(!core18->findObject(propId18)->standable, "阶段13：standable 提交（可供站立=否）");
         propStandable18->setChecked(true);
 
-        // ---- 重名拒绝 ----
+        // ---- 改名与同名无变更 ----
         propNameEdit18->setText(QStringLiteral("道具1x")); // 先改合法名
         QTest::keyClick(propNameEdit18, Qt::Key_Return);
         CHECK(core18->findObject(propId18)->name == QStringLiteral("道具1x"),
@@ -3154,7 +3360,7 @@ int main(int argc, char* argv[])
         CHECK(core18->findObject(propId18)->name == QStringLiteral("道具1x"),
               "阶段13：同名不重复提交");
 
-        // ---- 朝向：数值框改朝向（道具无朝向手柄） ----
+        // ---- 朝向行存在，但道具无朝向手柄 ----
         auto* propRotSpin18 = w18.findChild<QDoubleSpinBox*>(QStringLiteral("propRotSpin"));
         // 注意：场景图元随每次提交全量重建，itemById 指针不得跨提交持有（现取现用）
         CHECK(propRotSpin18 && scene18->itemById(propId18) != nullptr, "阶段13：朝向行存在");
@@ -3246,7 +3452,7 @@ int main(int argc, char* argv[])
             QDir::temp().absoluteFilePath(QStringLiteral("stage13-prop-inspector.png")));
     }
 
-    // ============ 阶段13 任务2：形状编辑器（模态 QTimer 驱动） ============
+    // ============ 形状编辑器（模态 QTimer 驱动） ============
     {
         MainWindow w19;
         w19.show();
@@ -3600,7 +3806,7 @@ int main(int argc, char* argv[])
         }
     }
 
-    // ============ 阶段13 任务3：站立阻挡（预览标红 + 拒绝回弹 + 不溯及既往） ============
+    // ============ 站立阻挡（预览标红 + 拒绝回弹 + 不溯及既往） ============
     {
         MainWindow w20;
         w20.show();
@@ -3698,8 +3904,8 @@ int main(int argc, char* argv[])
               "阶段13：阻挡：创建路障道具");
         const QString propBlocker20 = runtime20->fileData().objects.last().id;
         core20->setPropStandable(propBlocker20, false);
-        // 注意：创建对象自动选中新道具 → 画布轨道联动选中 → 双帧态随轨道选中清除
-        // （任务1 既定规则）；重建双帧态后再点选白线
+        // 创建对象自动选中新道具，画布轨道联动会清除双帧态；
+        // 重建双帧态后再点选白线。
         QTest::mouseClick(canvas20, Qt::LeftButton, Qt::NoModifier,
                           timeline20->canvasPosFor(actor20, 1.0));
         QTest::mouseClick(canvas20, Qt::LeftButton, Qt::ControlModifier,
@@ -3743,7 +3949,7 @@ int main(int argc, char* argv[])
             core20->undo();
     }
 
-    // ---- v4 旧存档兼容实测（阶段13 任务3：无道具字段 → 缺省正确；另存回读 v5） ----
+    // ---- v4 旧档真实打开并迁移到当前 v8：无道具字段时使用缺省值 ----
     {
         // 真实构造 version=4、道具对象无道具字段的 JSON 存档（含 paths 节点）
         const QString v4LegacyPath = tempDir.filePath(QStringLiteral("stage13-v4-legacy.json"));
@@ -3769,7 +3975,7 @@ int main(int argc, char* argv[])
         QTest::qWaitForWindowExposed(&w21);
         CHECK(w21.openFromPath(v4LegacyPath), "阶段13：v4 旧存档（道具无道具字段）打开成功");
         auto* runtime21 = w21.findChild<RuntimeData*>();
-        CHECK(runtime21->fileData().version == kFileDataVersion, "阶段14：v4 迁移后版本号升为 v7");
+        CHECK(runtime21->fileData().version == kFileDataVersion, "阶段14：v4 迁移后版本号升为 v8");
         CHECK(runtime21->fileData().objects.size() == 1, "阶段13：v4 迁移后道具保留");
         {
             const ObjectData& prop = runtime21->fileData().objects.first();
@@ -3777,14 +3983,14 @@ int main(int argc, char* argv[])
                       && !prop.shape.has_value(),
                   "阶段13：v4 迁移道具字段缺省正确（scale 1 / 可供站立 / 默认矩形）");
         }
-        // 另存回读为 v5 格式：道具字段恒写（scaleX/scaleY/standable）
+        // 另存为当前 v8：道具字段恒写 scaleX/scaleY/standable
         const QString v5Path = tempDir.filePath(QStringLiteral("stage13-v4-resaved.json"));
         CHECK(w21.saveToPath(v5Path), "阶段13：v4 存档另存成功");
         QFile f5(v5Path);
         CHECK(f5.open(QIODevice::ReadOnly), "阶段13：回读另存文件");
         const QJsonObject root21 = QJsonDocument::fromJson(f5.readAll()).object();
         CHECK(root21.value(QStringLiteral("version")).toDouble() == kFileDataVersion,
-              "阶段14：另存后版本号升为 v7");
+              "阶段14：另存后版本号升为 v8");
         const QJsonObject propJson =
             root21.value(QStringLiteral("objects")).toArray().first().toObject();
         CHECK(propJson.contains(QStringLiteral("scaleX"))
@@ -3794,7 +4000,7 @@ int main(int argc, char* argv[])
         CHECK(!runtime21->isDirty(), "阶段13：另存后干净");
     }
 
-    // ============ 阶段13 修复：位置变更类提交的阻挡（视口拖拽标红回弹/Inspector 回弹） ============
+    // ============ 位置变更类提交的阻挡（视口拖拽标红回弹/Inspector 回弹） ============
     {
         MainWindow w21f;
         w21f.show();
@@ -3859,7 +4065,6 @@ int main(int argc, char* argv[])
         CHECK(core21f->canUndo() == undoBefore21, "阶段13 修复：拒绝零撤销条目");
         CHECK(!itemBlocked(), "阶段13 修复：松开后标红清除");
 
-        // ---- 合法拖拽照常 ----
         QTest::mousePress(vp21f, Qt::LeftButton, Qt::NoModifier, posOf21(QPointF(100.0, 300.0)));
         QTest::mouseMove(vp21f, posOf21(QPointF(130.0, 300.0)));
         QTest::mouseMove(vp21f, posOf21(QPointF(150.0, 300.0))); // 不穿墙
@@ -3911,7 +4116,7 @@ int main(int argc, char* argv[])
         runtime21f->settings().setGridSnapEnabled(true); // 清理哨兵
     }
 
-    // ---- 阶段14：资源库窗口 + Inspector 资源页 + 另存为复制资源目录 ----
+    // ---- 资源库窗口 + Inspector 资源页 + 另存为复制资源目录 ----
     {
         MainWindow w22;
         w22.show();

@@ -1,5 +1,9 @@
 #pragma once
 
+// 音轨/片段编辑命令只修改 FileData；入口校验由 EditorCore 完成。
+// 同轨片段按 start 稳定排序；添加/更新可延长 timeline.duration，撤销时一并还原。
+// 随片段导入的资源清单在同一命令中增删，不触碰磁盘文件。
+
 #include "Commands.h"
 
 #include <optional>

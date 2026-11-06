@@ -1,6 +1,6 @@
 #pragma once
 
-// 数据层类型定义，对应 doc/实施方案.md 的存档 Schema。
+// 数据层类型定义与存档 Schema。
 // 单位约定：长度 cm（浮点）、时间秒、角度度。
 // 角度制式：0° = y 轴正方向（朝下），逆时针增大；数据层只存该制式，
 // Qt 角度换算是渲染层的事，本层不做任何换算。
@@ -12,7 +12,7 @@
 
 #include <optional>
 
-inline constexpr int kFileDataVersion = 7; // v7：时间轴新增多轨音频；v1~v6 缺 audioTracks 节点迁移为空列表
+inline constexpr int kFileDataVersion = 8;
 
 enum class ObjectType {
     Actor,  // 演员
@@ -44,7 +44,7 @@ inline bool objectTypeFromString(const QString& str, ObjectType& out)
 struct Transform {
     double x = 0.0;
     double y = 0.0;
-    double rotation = 0.0; // 度，需求角度制
+    double rotation = 0.0; // 度，数据层角度制
 };
 
 inline bool operator==(const Transform& a, const Transform& b)
@@ -57,7 +57,7 @@ struct Keyframe {
     double t = 0.0;        // 秒
     double x = 0.0;
     double y = 0.0;
-    double rotation = 0.0; // 度，需求角度制
+    double rotation = 0.0; // 度，数据层角度制
 };
 
 inline bool operator==(const Keyframe& a, const Keyframe& b)
@@ -66,7 +66,7 @@ inline bool operator==(const Keyframe& a, const Keyframe& b)
 }
 inline bool operator!=(const Keyframe& a, const Keyframe& b) { return !(a == b); }
 
-// 路径点（阶段12）：cm 场景绝对坐标；阶段13 起也用作道具形状的局部顶点
+// 路径点使用 cm 场景绝对坐标；闭合形状的局部顶点复用同一结构
 struct PathPoint {
     double x = 0.0;
     double y = 0.0;
@@ -78,11 +78,11 @@ inline bool operator==(const PathPoint& a, const PathPoint& b)
 }
 inline bool operator!=(const PathPoint& a, const PathPoint& b) { return !(a == b); }
 
-// ---- 舞台道具形状（阶段13，v5 新增；仅 ObjectType::Prop 有意义）----
-// 多边形 + 弧边：局部坐标（以对象位置为原点、未缩放），顶点统一逆时针；
+// 舞台与舞台道具共用的闭合形状；采样、合围校验与绕向归一统一由 ShapeGeometry 提供。
+// 多边形 + 弧边：局部坐标以所属舞台或道具的位置为原点，顶点统一逆时针；
 // 边 i = v[i] → v[(i+1)%n]，边的行进方向即顶点绕向；edgeAngles[i] 为边 i 的
-// 圆心角（度，符号约定同路径编辑：正 = 沿边行进方向左侧鼓出），长度恒 =
-// vertices.size()（圆 = 2 顶点 + 两条 180° 弧边）。
+// 圆心角（度，正 = 沿边行进方向左侧鼓出），长度恒 = vertices.size()
+// （圆 = 2 顶点 + 两条 180° 弧边）。
 struct PropShape {
     QList<PathPoint> vertices;
     QList<double> edgeAngles;
@@ -94,12 +94,18 @@ inline bool operator==(const PropShape& a, const PropShape& b)
 }
 inline bool operator!=(const PropShape& a, const PropShape& b) { return !(a == b); }
 
-// 默认道具形状：100×100cm 矩形（局部 ±50，顶点绕向逆时针 = 行进方向左侧为内部），
-// 直边（圆心角全 0）
+inline PropShape rectangleShape(double width, double height)
+{
+    const double halfWidth = width / 2.0;
+    const double halfHeight = height / 2.0;
+    return { { { -halfWidth, -halfHeight }, { -halfWidth, halfHeight },
+               { halfWidth, halfHeight }, { halfWidth, -halfHeight } },
+             { 0.0, 0.0, 0.0, 0.0 } };
+}
+
 inline PropShape defaultPropShape()
 {
-    return { { { -50.0, -50.0 }, { -50.0, 50.0 }, { 50.0, 50.0 }, { 50.0, -50.0 } },
-             { 0.0, 0.0, 0.0, 0.0 } };
+    return rectangleShape(100.0, 100.0);
 }
 
 struct ObjectData {
@@ -111,7 +117,7 @@ struct ObjectData {
     Transform transform;             // 静态变换：无关键帧时的取值
     std::optional<QSizeF> size;      // 仅屏风有（schema 的 size 节点）
     QList<Keyframe> keyframes;
-    // ---- 道具字段（阶段13，v5；仅 type=Prop 有意义，其余类型恒缺省）----
+    // ---- 道具字段（v5；仅 type=Prop 有意义，其余类型恒缺省不写入）----
     std::optional<PropShape> shape;  // 多边形+弧边形状；缺省 = 默认 100×100cm 矩形
     double scaleX = 1.0;             // 宽度缩放倍数（0.1~100，1 = 无缩放）
     double scaleY = 1.0;             // 深度缩放倍数
@@ -128,32 +134,35 @@ inline bool operator==(const ObjectData& a, const ObjectData& b)
         && a.color == b.color && a.transform == b.transform && a.size == b.size
         && a.keyframes == b.keyframes
         && a.shape == b.shape && a.scaleX == b.scaleX && a.scaleY == b.scaleY
-        && a.standable == b.standable; // 道具字段（v5）：漏加 = dirty 跟踪静默失效
+        && a.standable == b.standable; // 道具字段均参与 dirty 内容比较，不得漏项
 }
 inline bool operator!=(const ObjectData& a, const ObjectData& b) { return !(a == b); }
 
+// v8 多舞台：FileData.stages 保序且至少一项；id/name 在舞台间唯一，name trim 后非空。
+// x/y 为局部形状原点的场景绝对坐标（cm），形状与道具共用 PropShape 和 ShapeGeometry。
 struct StageData {
-    double width = 1200.0;        // cm
-    double depth = 800.0;         // cm
-    double centerOffset = 0.0;    // 中心对称点偏移，cm
-    // 舞台矩形范围：x ∈ [centerOffset − width/2, centerOffset + width/2]，y ∈ [0, depth]
+    QString id = QStringLiteral("stage-001");
+    QString name = QStringLiteral("舞台1");
+    double x = 0.0;
+    double y = 400.0;
+    PropShape shape = rectangleShape(1200.0, 800.0);
 };
 
 inline bool operator==(const StageData& a, const StageData& b)
 {
-    return a.width == b.width && a.depth == b.depth && a.centerOffset == b.centerOffset;
+    return a.id == b.id && a.name == b.name && a.x == b.x && a.y == b.y
+        && a.shape == b.shape;
 }
 inline bool operator!=(const StageData& a, const StageData& b) { return !(a == b); }
 
-// 台下准备区（阶段10）：纯视觉参照的矩形区块，主视口只读展示，只能经设置窗口调整。
-// x/y = 矩形中心的场景绝对坐标（与舞台 centerOffset 中心定位的习惯一致）；
-// 名称自动命名"准备区N"（不可改名）。
-// color（阶段11，v3 新增）：每区独立填充色；invalid = 派生态（跟随舞台色，
-// 渲染时回退 stageColor().darker(160)）。数据层不知道 AppSettings（零交叉约定），
-// v1/v2 迁移与新建均为派生态，不烘入具体色值。
+// 台下准备区：纯视觉参照矩形，主视口只读，只能经设置窗口调整。
+// x/y = 矩形中心的场景绝对坐标（cm）；名称自动命名为“准备区N”（不可改名）。
+// color（v3）为每区独立填充色；invalid = 跟随舞台派生色，渲染时回退
+// stageColor().darker(160)。数据层不依赖 AppSettings；v1/v2 迁移与新建均为派生态，
+// 不烘入具体色值。
 struct PrepAreaData {
-    QString id;              // prep-NNN（业务层生成，全局唯一）
-    QString name;            // 准备区N（自动命名，全局唯一）
+    QString id;              // prep-NNN（业务层生成，准备区内唯一）
+    QString name;            // 准备区N（自动命名，准备区内唯一）
     double x = 0.0;          // cm，矩形中心
     double y = 0.0;          // cm，矩形中心
     double width = 400.0;    // cm
@@ -169,7 +178,7 @@ inline bool operator==(const PrepAreaData& a, const PrepAreaData& b)
 }
 inline bool operator!=(const PrepAreaData& a, const PrepAreaData& b) { return !(a == b); }
 
-// ---- 移动路径（阶段12，v4 新增）----
+// ---- 移动路径（v4）----
 // 路径按"段"挂接：对象 id + 相邻两帧的起止时刻（端点不存，派生自关键帧数据值）。
 // 零存储默认态：type=Line 且 points 为空的段不存在 PathData（内存亦不创建）——
 // 无 PathData 的段插值走原直线匀速路径，与 v3 及更早存档观感逐位一致。
@@ -261,7 +270,7 @@ inline bool operator==(const TimelineData& a, const TimelineData& b)
 }
 inline bool operator!=(const TimelineData& a, const TimelineData& b) { return !(a == b); }
 
-// ---- 项目资源库（阶段14，v6 新增）----
+// ---- 项目资源库（v6）----
 // 支持音频和图片；资源清单随存档保存，实际文件复制到项目根目录的
 // Assets/audio 或 Assets/images，JSON 只存相对路径。id 为全库唯一 UUID；
 // name 为 trim 后非空且项目内唯一的别名，originalName 仅保存原始文件名
@@ -301,24 +310,22 @@ inline bool operator!=(const ResourceData& a, const ResourceData& b) { return !(
 
 struct FileData {
     int version = kFileDataVersion;
-    StageData stage;
+    QList<StageData> stages = { StageData{} };
     QList<ObjectData> objects;
-    QList<PrepAreaData> prepAreas; // 台下准备区（v2 新增；v1 存档迁移为空列表）
-    QList<PathData> paths;         // 移动路径（v4 新增；v3 及更早存档迁移为空列表）
-    QList<ResourceData> resources; // 项目资源库（v6 新增；v1~v5 迁移为空列表）
+    QList<PrepAreaData> prepAreas; // v2；v1 存档迁移为空列表
+    QList<PathData> paths;         // v4；v3 及更早存档迁移为空列表
+    QList<ResourceData> resources; // v6；v1~v5 迁移为空列表
     TimelineData timeline;
 
-    // 新建文件默认值：舞台 1200×800cm、centerOffset=0、时间轴 60s、空对象、空准备区、
-    // 空路径、空资源库、空场次标签、空音频轨
     static FileData createDefault() { return FileData{}; }
 };
 
 inline bool operator==(const FileData& a, const FileData& b)
 {
-    return a.version == b.version && a.stage == b.stage && a.objects == b.objects
-        && a.prepAreas == b.prepAreas // dirty 内容比较依赖本字段，漏加 = dirty 跟踪静默失效
-        && a.paths == b.paths        // 同上（v4）
-        && a.resources == b.resources // 同上（v6：漏加 = 资源修改不弄脏存档）
-        && a.timeline == b.timeline;
+    return a.version == b.version && a.stages == b.stages && a.objects == b.objects
+        && a.prepAreas == b.prepAreas
+        && a.paths == b.paths
+        && a.resources == b.resources
+        && a.timeline == b.timeline; // 全字段内容比较是 dirty 判定依据，扩展 Schema 不得漏项
 }
 inline bool operator!=(const FileData& a, const FileData& b) { return !(a == b); }

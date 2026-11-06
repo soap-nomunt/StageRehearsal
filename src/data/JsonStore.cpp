@@ -1,6 +1,7 @@
 #include "JsonStore.h"
 
 #include "ResourceFiles.h"
+#include "ShapeGeometry.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -34,6 +35,24 @@ QJsonObject keyframeToJson(const Keyframe& k)
     return obj;
 }
 
+QJsonObject shapeToJson(const PropShape& value)
+{
+    QJsonObject obj;
+    QJsonArray vertices;
+    for (const PathPoint& point : value.vertices) {
+        QJsonObject vertex;
+        vertex[QStringLiteral("x")] = point.x;
+        vertex[QStringLiteral("y")] = point.y;
+        vertices.append(vertex);
+    }
+    obj[QStringLiteral("vertices")] = vertices;
+    QJsonArray edgeAngles;
+    for (double angle : value.edgeAngles)
+        edgeAngles.append(angle);
+    obj[QStringLiteral("edgeAngles")] = edgeAngles;
+    return obj;
+}
+
 QJsonObject objectToJson(const ObjectData& o)
 {
     QJsonObject obj;
@@ -54,27 +73,24 @@ QJsonObject objectToJson(const ObjectData& o)
         obj[QStringLiteral("scaleX")] = o.scaleX;
         obj[QStringLiteral("scaleY")] = o.scaleY;
         obj[QStringLiteral("standable")] = o.standable;
-        if (o.shape) {
-            QJsonObject shape;
-            QJsonArray vertices;
-            for (const PathPoint& v : o.shape->vertices) {
-                QJsonObject vertex;
-                vertex[QStringLiteral("x")] = v.x;
-                vertex[QStringLiteral("y")] = v.y;
-                vertices.append(vertex);
-            }
-            shape[QStringLiteral("vertices")] = vertices;
-            QJsonArray edgeAngles;
-            for (double angle : o.shape->edgeAngles)
-                edgeAngles.append(angle);
-            shape[QStringLiteral("edgeAngles")] = edgeAngles;
-            obj[QStringLiteral("shape")] = shape;
-        }
+        if (o.shape)
+            obj[QStringLiteral("shape")] = shapeToJson(*o.shape);
     }
     QJsonArray keyframes;
     for (const Keyframe& k : o.keyframes)
         keyframes.append(keyframeToJson(k));
     obj[QStringLiteral("keyframes")] = keyframes;
+    return obj;
+}
+
+QJsonObject stageToJson(const StageData& stage)
+{
+    QJsonObject obj;
+    obj[QStringLiteral("id")] = stage.id;
+    obj[QStringLiteral("name")] = stage.name;
+    obj[QStringLiteral("x")] = stage.x;
+    obj[QStringLiteral("y")] = stage.y;
+    obj[QStringLiteral("shape")] = shapeToJson(stage.shape);
     return obj;
 }
 
@@ -87,7 +103,7 @@ QJsonObject prepAreaToJson(const PrepAreaData& p)
     obj[QStringLiteral("y")] = p.y;
     obj[QStringLiteral("width")] = p.width;
     obj[QStringLiteral("height")] = p.height;
-    // v3 起恒写（沿 ObjectData 颜色先例）：有效 → "#rrggbb"，invalid（派生态）→ 空串
+    // color 始终写出：有效 → "#rrggbb"，invalid（派生态）→ 空串
     obj[QStringLiteral("color")] = p.color.isValid() ? p.color.name(QColor::HexRgb) : QString();
     return obj;
 }
@@ -173,7 +189,7 @@ bool readString(const QJsonObject& obj, const QString& key, QString& out)
     return true;
 }
 
-bool parsePropShape(const QJsonObject& obj, PropShape& out); // 定义在后（宽容回退默认矩形）
+bool parsePropShape(const QJsonObject& obj, PropShape& out, double minimumEdgeLength = 1.0);
 
 bool parseTransform(const QJsonValue& value, Transform& out)
 {
@@ -249,8 +265,8 @@ bool parseObject(const QJsonValue& value, ObjectData& out, QString& error)
         out.size = QSizeF(w, h);
     }
 
-    // 道具字段（v5，仅 type=prop）：缺失宽容缺省；非法值回退缺省；
-    // 非法形状（<3 顶点/零长边/edgeAngles 长度不符）宽容回退默认矩形（nullopt）
+    // 道具字段（v5，仅 type=prop）：缺失或非法值回退缺省；形状基础结构非法时
+    // 回退默认矩形（nullopt），包括顶点/边长/角度数量或 2 顶点双弧条件不符。
     if (out.type == ObjectType::Prop) {
         double scale = 1.0;
         if (readDouble(obj, QStringLiteral("scaleX"), scale)
@@ -382,10 +398,10 @@ bool parseTimeline(const QJsonValue& value, TimelineData& out)
     return true;
 }
 
-// 道具形状宽容解析（阶段13 任务1 简单校验；自交判定属任务2 校验纯函数）：
-// ≥3 顶点、无零长边（相邻顶点间距 > 1cm）、edgeAngles 长度恒 = vertices.size()；
-// 任何一项不符 → 返回 false（调用方回退默认矩形，不报错）
-bool parsePropShape(const QJsonObject& obj, PropShape& out)
+// 形状基础解析：至少 2 顶点，边长 > minimumEdgeLength，edgeAngles 数量与顶点一致；
+// 2 顶点时两边均须为弧。任一条件不符返回 false。
+// 舞台由调用方再用 ShapeGeometry::validatePropShape 做完整合围校验；道具回退默认矩形。
+bool parsePropShape(const QJsonObject& obj, PropShape& out, double minimumEdgeLength)
 {
     const QJsonValue verticesValue = obj.value(QStringLiteral("vertices"));
     if (!verticesValue.isArray())
@@ -400,13 +416,13 @@ bool parsePropShape(const QJsonObject& obj, PropShape& out)
             return false;
         vertices.append(vertex);
     }
-    if (vertices.size() < 3)
+    if (vertices.size() < 2)
         return false;
     for (int i = 0; i < vertices.size(); ++i) {
         const PathPoint& a = vertices.at(i);
         const PathPoint& b = vertices.at((i + 1) % vertices.size());
-        if (std::hypot(b.x - a.x, b.y - a.y) <= 1.0)
-            return false; // 零长边
+        if (std::hypot(b.x - a.x, b.y - a.y) <= minimumEdgeLength)
+            return false; // 零长或过短边
     }
     QList<double> edgeAngles;
     const QJsonValue anglesValue = obj.value(QStringLiteral("edgeAngles"));
@@ -418,9 +434,42 @@ bool parsePropShape(const QJsonObject& obj, PropShape& out)
         }
     }
     if (edgeAngles.size() != vertices.size())
-        return false; // 长度不符（路径是补 0/截断先例，形状按决策回退默认矩形）
+        return false; // 形状角度数量不宽容修补
+    if (vertices.size() == 2
+        && (std::abs(edgeAngles.at(0)) < 0.1 || std::abs(edgeAngles.at(1)) < 0.1))
+        return false;
     out.vertices = vertices;
     out.edgeAngles = edgeAngles;
+    return true;
+}
+
+// v8 舞台必须含合法闭合形状；基础解析后经共享 ShapeGeometry 校验，非法即拒载。
+bool parseStage(const QJsonValue& value, StageData& out, QString& error)
+{
+    if (!value.isObject()) {
+        error = QStringLiteral("stages 数组元素不是对象");
+        return false;
+    }
+    const QJsonObject obj = value.toObject();
+    if (!readString(obj, QStringLiteral("id"), out.id)
+        || !readString(obj, QStringLiteral("name"), out.name)
+        || !readDouble(obj, QStringLiteral("x"), out.x)
+        || !readDouble(obj, QStringLiteral("y"), out.y)) {
+        error = QStringLiteral("舞台缺少 id/name/x/y 字段");
+        return false;
+    }
+    out.name = out.name.trimmed();
+    if (out.id.isEmpty() || out.name.isEmpty()
+        || !std::isfinite(out.x) || !std::isfinite(out.y)) {
+        error = QStringLiteral("舞台 id/name 不能为空，位置必须是有效数值");
+        return false;
+    }
+    const QJsonValue shapeValue = obj.value(QStringLiteral("shape"));
+    if (!shapeValue.isObject() || !parsePropShape(shapeValue.toObject(), out.shape, 0.0)
+        || !ShapeGeometry::validatePropShape(out.shape, 0.0, 0.0).valid) {
+        error = QStringLiteral("舞台 %1 的 shape 缺失或非法").arg(out.id);
+        return false;
+    }
     return true;
 }
 
@@ -448,18 +497,15 @@ bool parsePrepArea(const QJsonValue& value, PrepAreaData& out, QString& error)
         error = QStringLiteral("准备区 %1 的宽高必须 > 0").arg(out.id);
         return false;
     }
-    // color（v3 新增）：缺失/空串宽容为 invalid（派生态，v2 迁移路径）；
-    // 存在且为字符串 → QColor 解析，非法字符串宽松得 invalid，不报错
+    // color（v3）：缺失/空串宽容为 invalid（派生态，用于 v2 迁移）；
+    // 非空字符串按 QColor 解析，非法颜色同样保持 invalid，不报错。
     const QJsonValue colorValue = obj.value(QStringLiteral("color"));
     if (colorValue.isString() && !colorValue.toString().isEmpty())
         out.color = QColor(colorValue.toString());
     return true;
 }
 
-// 移动路径（v4 新增）：节点缺失宽容为空列表（v3 及更早迁移）；type 非法宽容 Line；
-// legAngles 长度不符宽容补 0/截断（长度恒 = points.size()+1）
-// 项目资源（v6 新增）：节点缺失宽容为空列表（v5 及更早迁移）；存在则逐字段
-// 严格校验（id/type/name/originalName/relativePath），路径必须限制在资源根目录内。
+// 资源字段严格校验；relativePath 必须是资源根目录内的安全相对路径。
 bool parseResourceData(const QJsonValue& value, ResourceData& out, QString& error)
 {
     if (!value.isObject()) {
@@ -498,6 +544,7 @@ bool parseResourceData(const QJsonValue& value, ResourceData& out, QString& erro
     return true;
 }
 
+// 路径宽容解析：type 非法回退 Line；legAngles 补 0/截断至 points.size()+1。
 bool parsePathData(const QJsonValue& value, PathData& out, QString& error)
 {
     if (!value.isObject()) {
@@ -556,30 +603,27 @@ QJsonObject JsonStore::toJson(const FileData& data)
     QJsonObject root;
     root[QStringLiteral("version")] = data.version;
 
-    QJsonObject stage;
-    stage[QStringLiteral("width")] = data.stage.width;
-    stage[QStringLiteral("depth")] = data.stage.depth;
-    stage[QStringLiteral("centerOffset")] = data.stage.centerOffset;
-    root[QStringLiteral("stage")] = stage;
+    QJsonArray stages;
+    for (const StageData& stage : data.stages)
+        stages.append(stageToJson(stage));
+    root[QStringLiteral("stages")] = stages;
 
     QJsonArray objects;
     for (const ObjectData& o : data.objects)
         objects.append(objectToJson(o));
     root[QStringLiteral("objects")] = objects;
 
-    // v2 起恒写（空列表也写空数组）：台下准备区布局
+    // 集合字段即使为空也写空数组。
     QJsonArray prepAreas;
     for (const PrepAreaData& p : data.prepAreas)
         prepAreas.append(prepAreaToJson(p));
     root[QStringLiteral("prepAreas")] = prepAreas;
 
-    // v4 起恒写（空列表也写空数组）：关键帧间移动路径
     QJsonArray paths;
     for (const PathData& p : data.paths)
         paths.append(pathToJson(p));
     root[QStringLiteral("paths")] = paths;
 
-    // v6 起恒写（空列表也写空数组）：项目资源库
     QJsonArray resources;
     for (const ResourceData& r : data.resources)
         resources.append(resourceToJson(r));
@@ -606,9 +650,10 @@ QJsonObject JsonStore::toJson(const FileData& data)
 
 LoadResult JsonStore::fromJson(const QJsonObject& root)
 {
-    // 版本受理区间 [1, currentVersion]：低版本存档宽容迁移（v1 无 prepAreas 节点 →
-    // 空列表；v2 prepAreas 无 color 键 → 派生态 invalid；v3 无 paths 节点 → 空列表；
-    // v4 对象无道具字段 → 缺省），高于当前版本（未来存档）拒载
+    // 受理 [1,currentVersion]，高版本拒载。旧档迁移：v1 无 prepAreas → 空列表；
+    // v2 准备区无 color → 派生态 invalid；v3 及更早无 paths → 空列表；
+    // v4 及更早无道具字段 → 缺省；v5 及更早无 resources → 空列表；
+    // v6 及更早无 audioTracks → 空列表；v1~v7 stage → 单元素 stages。
     const QJsonValue versionValue = root.value(QStringLiteral("version"));
     if (!versionValue.isDouble() || versionValue.toDouble() < 1.0
         || versionValue.toDouble() > static_cast<double>(currentVersion)) {
@@ -618,18 +663,47 @@ LoadResult JsonStore::fromJson(const QJsonObject& root)
                  {} };
     }
 
+    const int sourceVersion = static_cast<int>(versionValue.toDouble());
     FileData data;
     data.version = currentVersion;
+    data.stages.clear();
 
-    const QJsonValue stageValue = root.value(QStringLiteral("stage"));
-    if (!stageValue.isObject())
-        return invalid(QStringLiteral("缺少 stage 节点或类型不符"));
-    {
-        const QJsonObject stage = stageValue.toObject();
-        if (!readDouble(stage, QStringLiteral("width"), data.stage.width)
-            || !readDouble(stage, QStringLiteral("depth"), data.stage.depth)
-            || !readDouble(stage, QStringLiteral("centerOffset"), data.stage.centerOffset))
+    if (sourceVersion < 8) {
+        const QJsonValue stageValue = root.value(QStringLiteral("stage"));
+        if (!stageValue.isObject())
+            return invalid(QStringLiteral("缺少 stage 节点或类型不符"));
+        const QJsonObject stageObject = stageValue.toObject();
+        double width = 0.0;
+        double depth = 0.0;
+        double centerOffset = 0.0;
+        if (!readDouble(stageObject, QStringLiteral("width"), width)
+            || !readDouble(stageObject, QStringLiteral("depth"), depth)
+            || !readDouble(stageObject, QStringLiteral("centerOffset"), centerOffset))
             return invalid(QStringLiteral("stage 节点缺少 width/depth/centerOffset"));
+        StageData stage;
+        stage.x = centerOffset;
+        stage.y = depth / 2.0;
+        stage.shape = rectangleShape(width, depth);
+        data.stages.append(stage);
+    } else {
+        const QJsonValue stagesValue = root.value(QStringLiteral("stages"));
+        if (!stagesValue.isArray())
+            return invalid(QStringLiteral("缺少 stages 数组或类型不符"));
+        QSet<QString> ids;
+        QSet<QString> names;
+        for (const QJsonValue& entry : stagesValue.toArray()) {
+            StageData stage;
+            QString error;
+            if (!parseStage(entry, stage, error))
+                return invalid(error);
+            if (ids.contains(stage.id) || names.contains(stage.name))
+                return invalid(QStringLiteral("舞台 id/name 必须唯一"));
+            ids.insert(stage.id);
+            names.insert(stage.name);
+            data.stages.append(stage);
+        }
+        if (data.stages.isEmpty())
+            return invalid(QStringLiteral("至少需要一个舞台"));
     }
 
     const QJsonValue objectsValue = root.value(QStringLiteral("objects"));
@@ -643,8 +717,7 @@ LoadResult JsonStore::fromJson(const QJsonObject& root)
         data.objects.append(obj);
     }
 
-    // prepAreas（v2 新增）：节点缺失宽容为空列表（v1 存档迁移）；
-    // 存在则必须是数组且逐字段严格校验（沿用 parent/keyframes 缺省宽容先例）
+    // prepAreas 缺失时按旧档迁移为空列表；存在时必须是数组并逐项严格校验。
     const QJsonValue prepAreasValue = root.value(QStringLiteral("prepAreas"));
     if (!prepAreasValue.isUndefined()) {
         if (!prepAreasValue.isArray())
@@ -658,8 +731,7 @@ LoadResult JsonStore::fromJson(const QJsonObject& root)
         }
     }
 
-    // paths（v4 新增）：节点缺失宽容为空列表（v3 及更早存档迁移）；
-    // 存在则必须是数组（同 prepAreas 先例）
+    // paths 缺失时按旧档迁移为空列表；存在时必须是数组。
     const QJsonValue pathsValue = root.value(QStringLiteral("paths"));
     if (!pathsValue.isUndefined()) {
         if (!pathsValue.isArray())
@@ -673,8 +745,7 @@ LoadResult JsonStore::fromJson(const QJsonObject& root)
         }
     }
 
-    // resources（v6 新增）：节点缺失宽容为空列表（v5 及更早存档迁移）；
-    // 存在则必须是数组，逐项校验且 id/别名在库内唯一
+    // resources 缺失时按旧档迁移为空列表；存在时逐项校验，id/别名在库内唯一。
     const QJsonValue resourcesValue = root.value(QStringLiteral("resources"));
     if (!resourcesValue.isUndefined()) {
         if (!resourcesValue.isArray())

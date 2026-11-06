@@ -17,7 +17,7 @@ Transform keyframeValue(const Keyframe& key)
     return { key.x, key.y, key.rotation };
 }
 
-// 需求角度制最短弧差值：归一化到 [-180, 180)，如 350°→10° 得 +20° 而非 -340°
+// 数据层角度制的最短弧差值：归一化到 [-180, 180)，如 350°→10° 得 +20° 而非 -340°
 double shortestArcDelta(double from, double to)
 {
     double delta = std::fmod(to - from, 360.0);
@@ -50,7 +50,7 @@ TimelinePlayer::TimelinePlayer(RuntimeData* runtimeData, QObject* parent)
 
 Transform TimelinePlayer::interpolate(const ObjectData& object, double t)
 {
-    return interpolate(object, {}, t); // 无路径：直线匀速（阶段12 前行为逐位一致）
+    return interpolate(object, {}, t); // 无路径时退化为直线匀速
 }
 
 Transform TimelinePlayer::interpolate(const ObjectData& object, const QList<PathData>& paths,
@@ -64,7 +64,7 @@ Transform TimelinePlayer::interpolate(const ObjectData& object, const QList<Path
     std::sort(keys.begin(), keys.end(),
               [](const Keyframe& a, const Keyframe& b) { return a.t < b.t; });
 
-    // 首帧前/末帧后保持首/末帧值（需求第 21 条）；单帧任意时刻取该帧
+    // 首帧前/末帧后保持首/末帧值；单帧任意时刻取该帧
     if (t <= keys.first().t)
         return keyframeValue(keys.first());
     if (t >= keys.last().t)
@@ -82,8 +82,7 @@ Transform TimelinePlayer::interpolate(const ObjectData& object, const QList<Path
 
     const double ratio = (t - a.t) / span;
     Transform result;
-    // 位置：段内有 PathData → 复合曲线弧长匀速（t 线性 → 弧长线性）；
-    // 否则直线匀速（与阶段12 前逐位一致）
+    // 位置：段内有 PathData → 复合曲线弧长匀速（t 线性 → 弧长线性）；否则直线匀速。
     if (const PathData* path = PathGeometry::findPathData(paths, object.id, a.t, b.t)) {
         const QList<QPointF> polyline =
             PathGeometry::samplePath(*path, QPointF(a.x, a.y), QPointF(b.x, b.y));

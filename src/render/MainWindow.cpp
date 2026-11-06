@@ -66,7 +66,7 @@ MainWindow::MainWindow(QWidget* parent)
             this, &MainWindow::updateWindowTitle);
     connect(m_runtimeData, &RuntimeData::fileDataChanged,
             this, &MainWindow::updateWindowTitle);
-    // 阶段12：双帧段选中态 → 主视口幽灵/路径可视化；选中路径 → 路径点标记
+    // 双帧段选中态 → 主视口幽灵/路径可视化；选中路径 → 路径点标记
     connect(m_editorCore, &EditorCore::activeSegmentChanged, m_scene, [this] {
         m_scene->setActiveSegment(m_editorCore->activeSegment());
     });
@@ -74,12 +74,12 @@ MainWindow::MainWindow(QWidget* parent)
         m_scene->setActivePath(m_editorCore->activePath());
     });
 
-    // 阶段8：构造函数不再加载任何文件（构造即默认空舞台，无文件 IO）；
-    // 启动时的存档选择由启动页（runStartDialogLoop）决定，截图自测模式直开示例存档
+    // 构造只做默认空项目，不做文件 IO；启动存档由 runStartDialogLoop 选择，
+    // 截图自测模式直接打开示例存档。
     updateWindowTitle();
     m_view->resetView();
 
-    // 窗口布局持久化（阶段9）：先给首次运行默认尺寸；有存档则恢复
+    // 窗口布局持久化：先给首次运行默认尺寸；有存档则恢复
     // （空 = 首次运行，保持默认；restore 失败静默退回默认，不弹错误）。
     // 接线点必须在末尾：restoreState 依赖 setupDockPanels 已建好带 objectName 的 Dock
     resize(1440, 900);
@@ -104,26 +104,23 @@ void MainWindow::dumpScreenshotForSelfTest(const QString& path)
         defaultPath.replace(QStringLiteral(".png"), QStringLiteral("-1to50.png"));
         m_view->viewport()->grab().save(defaultPath);
 
-        // 阶段12：示例存档含移动路径时，把双帧选中态设到第一条路径的段上再截
-        // （基准图含幽灵 + 弧线路径）；无路径则保持原样
+        // 示例含移动路径时选中第一段，使适配图包含双帧幽灵与采样路径。
         if (!m_runtimeData->fileData().paths.isEmpty()) {
             const PathData& firstPath = m_runtimeData->fileData().paths.first();
             m_editorCore->setActiveSegment(
                 SegmentRef { firstPath.objectId, firstPath.from, firstPath.to });
         }
 
-        // 适配内容包围盒（舞台 ∪ 准备区，阶段10），准备区进入基准图
+        // 适配所有舞台与准备区，再保存主视口、整窗和设置页图像。
         const QRectF content = m_scene->contentRect().adjusted(-80.0, -80.0, 80.0, 80.0);
         m_view->fitInView(content, Qt::KeepAspectRatio);
         m_view->viewport()->grab().save(path);
 
-        // 整窗一张：含时间轴 Dock（阶段5 起），供人工复核轨道/游标/标签渲染
         QString windowPath = path;
         windowPath.replace(QStringLiteral(".png"), QStringLiteral("-window.png"));
         grab().save(windowPath);
 
-        // 阶段7：再截统一设置窗口（"舞台"分类页），供人工复核 VSCode 风格布局；
-        // 设置窗口只读取/展示数据，打开它不改文件与设置
+        // 打开设置页只展示数据，不改文件或设置。
         openSettings();
         QTimer::singleShot(200, this, [this, path]() {
             QString settingsPath = path;
@@ -134,7 +131,7 @@ void MainWindow::dumpScreenshotForSelfTest(const QString& path)
     });
 }
 
-// ---- 文件流程（阶段6）----
+// ---- 文件流程 ----
 
 bool MainWindow::saveToPath(const QString& path)
 {
@@ -300,7 +297,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     if (maybeCloseOrContinue()) {
         m_editorCore->timelinePlayer()->pause();
         m_editorCore->previewPlayer()->stop();
-        // 确认关闭才持久化布局（阶段9）；QSettings 写失败静默跳过，不影响关闭
+        // 确认关闭才持久化布局；QSettings 写失败静默跳过，不影响关闭
         saveWindowLayout();
         event->accept();
     } else {
@@ -315,7 +312,7 @@ void MainWindow::saveWindowLayout()
     settings.setWindowState(saveState());
 }
 
-// ---- 启动页（阶段8 启动流程；"关闭项目"复用同一页）----
+// ---- 启动页（启动与"关闭项目"共用）----
 
 bool MainWindow::runStartDialogLoop()
 {
@@ -325,7 +322,7 @@ bool MainWindow::runStartDialogLoop()
         if (dialog.exec() != QDialog::Accepted)
             return false; // Esc/标题栏关闭 = 不继续（调用方退出程序）
         if (dialog.choice() != StartDialog::Choice::OpenPath) {
-            // 新建/空项目：重置为默认空舞台（启动时构造本就是空舞台，等效）
+            // 新建/空项目都重置为默认空项目。
             m_runtimeData->newFile();
             return true;
         }
@@ -437,7 +434,7 @@ void MainWindow::applyDefaultResourceLayout()
 void MainWindow::setupMenus()
 {
     QMenu* fileMenu = menuBar()->addMenu(QStringLiteral("文件(&F)"));
-    // 新建/打开/保存/另存为（阶段6）：菜单动作只是取路径的薄壳，
+    // 新建/打开/保存/另存为：菜单动作只是取路径的薄壳，
     // 核心流程在 saveToPath/openFromPath/askUnsaved/maybeCloseOrContinue（可自测直调）
     QAction* newAction = fileMenu->addAction(QStringLiteral("新建(&N)"));
     newAction->setShortcut(QKeySequence::New);
@@ -474,7 +471,7 @@ void MainWindow::setupMenus()
     connect(quitAction, &QAction::triggered, this, &QWidget::close); // closeEvent 过未保存门卫
 
     QMenu* editMenu = menuBar()->addMenu(QStringLiteral("编辑(&E)"));
-    // 撤销/重做（阶段4）：可用性随撤销栈状态刷新
+    // 撤销/重做可用性随栈状态刷新
     m_undoAction = editMenu->addAction(QStringLiteral("撤销(&U)"));
     m_undoAction->setShortcut(QKeySequence::Undo);
     m_redoAction = editMenu->addAction(QStringLiteral("重做(&R)"));
@@ -494,7 +491,7 @@ void MainWindow::setupMenus()
     connect(m_pasteAction, &QAction::triggered,
             m_editorCore, [this] { m_editorCore->pasteClipboard(); }); // 默认偏移 (x+20, y+20)
     connect(m_deleteAction, &QAction::triggered, m_editorCore, [this] {
-        // 阶段12：选中路径点时 Delete 作用于路径点（对象语义让步）；否则对象删除
+        // 选中路径点时 Delete 作用于路径点（对象语义让步）；否则对象删除
         if (const auto& path = m_editorCore->activePath(); path && path->pointIndex >= 0) {
             m_editorCore->removePathPoint(path->segment.objectId, path->segment.from,
                                           path->segment.to, path->pointIndex);
@@ -507,17 +504,12 @@ void MainWindow::setupMenus()
     connect(m_editorCore, &EditorCore::clipboardChanged,
             this, &MainWindow::updateEditActions);
     connect(m_editorCore, &EditorCore::activePathChanged,
-            this, &MainWindow::updateEditActions); // 阶段12：路径点选中也使能删除
+            this, &MainWindow::updateEditActions); // 路径点选中也使能删除
     updateEditActions();
 
-    // 设置（阶段7 合并入口）：舞台设置与偏好设置已并入同一个统一设置窗口
-    // （VSCode 风格，非模态单例），菜单栏顶层"设置"项单击即打开窗口并定位
-    // "舞台"分类——menuBar 直接 addAction 的顶层项是按钮式触发，不需要下拉菜单。
-    // 舞台宽/深/中心点偏移是文件数据——editingFinished 时经 EditorCore::setStage
-    // 直改直提交（不入撤销栈：撤销栈只覆盖主视口/Hierarchy/Inspector/时间轴的
-    // 可操作对象）；生效路径沿用 commitFileData → fileDataChanged → StageScene
-    // 重建。舞台颜色/网格吸附/显示网格/打帧询问是软件自身设置（AppSettings
-    // 持久化），不进文件、不弄脏 dirty、不入撤销栈，改动立即生效
+    // 顶层"设置"动作直接打开非模态单例并定位舞台分类。
+    // 多舞台与准备区在设置页直改直提交、不入撤销栈；fileDataChanged 驱动场景重建。
+    // 舞台颜色、网格和打帧询问属于 AppSettings，即时生效且不影响文件 dirty。
     QAction* settingsAction = menuBar()->addAction(QStringLiteral("设置(&T)"));
     connect(settingsAction, &QAction::triggered, this, &MainWindow::openSettings);
 
@@ -531,7 +523,7 @@ void MainWindow::updateEditActions()
     m_undoAction->setEnabled(m_editorCore->canUndo());
     m_redoAction->setEnabled(m_editorCore->canRedo());
     const bool hasSelection = !m_editorCore->selection()->isEmpty();
-    // 阶段12：选中路径点时删除/可用（作用于路径点）
+    // 选中路径点时也启用 Delete，作用于路径点。
     const auto& activePath = m_editorCore->activePath();
     const bool hasPathPoint = activePath && activePath->pointIndex >= 0;
     m_copyAction->setEnabled(hasSelection);
@@ -539,7 +531,7 @@ void MainWindow::updateEditActions()
     m_pasteAction->setEnabled(m_editorCore->clipboardHasContent());
 }
 
-// ---- 统一设置窗口（阶段7）----
+// ---- 统一设置窗口 ----
 
 SettingsWindow* MainWindow::ensureSettingsWindow()
 {

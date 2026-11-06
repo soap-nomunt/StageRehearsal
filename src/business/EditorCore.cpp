@@ -56,14 +56,12 @@ EditorCore::EditorCore(RuntimeData* runtimeData, QObject* parent)
     , m_audioPlayer(runtimeData, &m_timelinePlayer)
     , m_previewPlayer(runtimeData)
 {
-    // 数据替换后剔除已不存在对象的选中态（删除/撤销/打开新文件等）
+    // 数据变化后剔除失效的对象、路径和资源选中态。
     connect(m_runtimeData, &RuntimeData::fileDataChanged, this, &EditorCore::pruneSelection);
-    // 阶段12：命令提交/撤销后防御性剔除失效的选中路径（段或路径点不存在即清除）
     connect(m_runtimeData, &RuntimeData::fileDataChanged, this, &EditorCore::pruneActivePath);
-    // 阶段14：资源删除/撤销后剔除失效的资源选中态
     connect(m_runtimeData, &RuntimeData::fileDataChanged,
             this, &EditorCore::pruneActiveResource);
-    // 阶段14：选中资源后若其相对路径被修改（撤销/重做等），当前试听停止并重新加载
+    // 选中资源的相对路径变化时，当前试听停止并重新加载。
     connect(m_runtimeData, &RuntimeData::fileDataChanged, this, [this] {
         if (m_activeResourceId.isEmpty())
             return;
@@ -73,9 +71,8 @@ EditorCore::EditorCore(RuntimeData* runtimeData, QObject* parent)
         if (m_previewPlayer.resourceId() == resource->id)
             m_previewPlayer.setResource(*resource);
     });
-    // 阶段12：对象选中变化清除选中路径（选中对象 → Inspector 回对象页；
-    // 清空选择不动路径——路径点方向键微调依赖无对象选中 + activePath 共存）
-    // 阶段14：对象选中同时清除资源选中态（Inspector 回对象页）
+    // 选中对象时清除路径与资源选中态（Inspector 回对象页）；清空对象选择不动路径，
+    // 路径点方向键微调依赖无对象选中与 activePath 共存。
     connect(&m_selection, &SelectionModel::selectionChanged, this, [this] {
         if (!m_selection.isEmpty())
             setActiveResource(QString());
@@ -90,8 +87,7 @@ EditorCore::EditorCore(RuntimeData* runtimeData, QObject* parent)
         emit activeResourceChanged();
         m_previewPlayer.clear();
     });
-    // 阶段14：试听与时间轴播放互斥——开始试听暂停时间轴；时间轴开始播放
-    // 停止试听，之后不自动恢复
+    // 试听与时间轴播放互斥：开始试听暂停时间轴；时间轴开始播放停止试听，之后不自动恢复。
     connect(&m_previewPlayer, &ResourcePreviewPlayer::playingChanged, this, [this](bool playing) {
         if (playing && m_timelinePlayer.isPlaying())
             m_timelinePlayer.pause();
@@ -191,8 +187,7 @@ bool EditorCore::createObject(ObjectType type, const QPointF& posCm)
             object.size =
                 QSizeF(AppSettings::screenDefaultWidthCm, AppSettings::screenDefaultHeightCm);
         }
-        // 道具（阶段13）：shape 缺省 = 默认 100×100cm 矩形、scale=1、standable=true，
-        // 取成员默认值即可，无需显式赋值
+        // 道具直接使用成员缺省：100×100cm 矩形、scale=1、standable=true。
     }
 
     const QString newId = object.id;
@@ -208,7 +203,7 @@ void EditorCore::copySelection()
     if (ids.isEmpty())
         return;
     m_clipboard.clear();
-    // 连同整棵子树一起复制：被删集合 = 选中 id + 所有后代，按文件顺序深拷贝
+    // 连同整棵子树一起复制：复制集合 = 选中 id + 所有后代，按文件顺序深拷贝。
     const QList<ObjectData>& objects = m_runtimeData->fileData().objects;
     for (const ObjectData& object : objects) {
         bool included = ids.contains(object.id);
@@ -340,7 +335,7 @@ bool EditorCore::reparent(const QList<QString>& ids, const QString& newParentId,
         std::make_unique<ReparentObjectsCommand>(ids, newParentId, insertIndex));
 }
 
-// ---- 变换 / 属性（游标时刻语义，需求第 20 条）----
+// ---- 变换 / 属性（游标时刻语义）----
 
 bool EditorCore::setTransformsAtCursor(const QList<ObjectTransform>& updates,
                                        const KeyframeConfirmCallback& confirm)
@@ -425,7 +420,7 @@ bool EditorCore::canKeyframeSelection() const
         return false;
     const ObjectData* object = findObject(id);
     return object && (object->type == ObjectType::Actor || object->type == ObjectType::Screen
-                      || object->type == ObjectType::Prop); // 阶段13：道具可打帧
+                      || object->type == ObjectType::Prop);
 }
 
 bool EditorCore::keyframeSelectionAtCursor()
@@ -600,7 +595,7 @@ bool EditorCore::setScreenSize(const QString& id, const QSizeF& sizeCm)
     return executeCommand(std::make_unique<SetScreenSizeCommand>(id, sizeCm));
 }
 
-// ---- 道具属性（阶段13）----
+// ---- 道具属性 ----
 
 bool EditorCore::setPropScale(const QString& id, double scaleX, double scaleY)
 {
@@ -628,22 +623,141 @@ bool EditorCore::setPropShape(const QString& id, const PropShape& shape)
     return executeCommand(std::make_unique<SetPropShapeCommand>(id, shape));
 }
 
-bool EditorCore::setStage(const StageData& stage)
+bool EditorCore::setStages(const QList<StageData>& stages)
 {
-    if (stage.width <= 0.0 || stage.depth <= 0.0)
-        return false; // 非法尺寸拒绝（centerOffset 任意 double）
+    if (stages.isEmpty())
+        return false;
+    QList<StageData> cleaned = stages;
+    QSet<QString> ids;
+    QSet<QString> names;
+    for (StageData& stage : cleaned) {
+        stage.name = stage.name.trimmed();
+        if (stage.id.isEmpty() || stage.name.isEmpty()
+            || !std::isfinite(stage.x) || !std::isfinite(stage.y)
+            || ids.contains(stage.id) || names.contains(stage.name))
+            return false;
+        while (stage.shape.edgeAngles.size() < stage.shape.vertices.size())
+            stage.shape.edgeAngles.append(0.0);
+        while (stage.shape.edgeAngles.size() > stage.shape.vertices.size())
+            stage.shape.edgeAngles.removeLast();
+        PathGeometry::normalizePropShapeWinding(stage.shape);
+        if (!PathGeometry::validatePropShape(stage.shape, 0.0, 0.0).valid)
+            return false;
+        ids.insert(stage.id);
+        names.insert(stage.name);
+    }
     FileData working = m_runtimeData->fileData();
-    if (working.stage == stage)
-        return false; // 无变更不提交
-    // 直改直提交：舞台不入撤销栈（撤销范围 = 主视口/Hierarchy/Inspector/时间轴
-    // 的可操作对象，舞台只能在设置窗口调整）；提交仍走 commitFileData，
-    // dirty 跟踪与 fileDataChanged 刷新路径与命令提交一致
-    working.stage = stage;
+    if (working.stages == cleaned)
+        return false;
+    working.stages = cleaned;
     m_runtimeData->commitFileData(working);
     return true;
 }
 
-// ---- 双帧段选中态（阶段12）----
+const StageData* EditorCore::findStage(const QString& id) const
+{
+    for (const StageData& stage : m_runtimeData->fileData().stages) {
+        if (stage.id == id)
+            return &stage;
+    }
+    return nullptr;
+}
+
+QString EditorCore::addStage(double x, double y)
+{
+    const QList<StageData>& existing = m_runtimeData->fileData().stages;
+    QSet<QString> takenIds;
+    int maxIdNumber = 0;
+    int maxNameNumber = 0;
+    QSet<QString> takenNames;
+    const QString stem = QStringLiteral("舞台");
+    for (const StageData& stage : existing) {
+        takenIds.insert(stage.id);
+        takenNames.insert(stage.name);
+        if (stage.id.startsWith(QLatin1String("stage-"))) {
+            bool ok = false;
+            const int number = stage.id.mid(6).toInt(&ok);
+            if (ok)
+                maxIdNumber = qMax(maxIdNumber, number);
+        }
+        if (stage.name.startsWith(stem)) {
+            bool ok = false;
+            const int number = stage.name.mid(stem.size()).toInt(&ok);
+            if (ok)
+                maxNameNumber = qMax(maxNameNumber, number);
+        }
+    }
+    QString newId;
+    do {
+        newId = QStringLiteral("stage-%1").arg(++maxIdNumber, 3, 10, QLatin1Char('0'));
+    } while (takenIds.contains(newId));
+    QString newName;
+    do {
+        newName = stem + QString::number(++maxNameNumber);
+    } while (takenNames.contains(newName));
+
+    StageData stage;
+    stage.id = newId;
+    stage.name = newName;
+    stage.x = x;
+    stage.y = y;
+    QList<StageData> next = existing;
+    next.append(stage);
+    return setStages(next) ? newId : QString();
+}
+
+bool EditorCore::removeStage(const QString& id)
+{
+    QList<StageData> next = m_runtimeData->fileData().stages;
+    if (next.size() <= 1)
+        return false;
+    for (qsizetype i = 0; i < next.size(); ++i) {
+        if (next.at(i).id == id) {
+            next.removeAt(i);
+            return setStages(next);
+        }
+    }
+    return false;
+}
+
+bool EditorCore::setStageName(const QString& id, const QString& name)
+{
+    QList<StageData> next = m_runtimeData->fileData().stages;
+    for (StageData& stage : next) {
+        if (stage.id == id) {
+            stage.name = name;
+            return setStages(next);
+        }
+    }
+    return false;
+}
+
+bool EditorCore::setStagePosition(const QString& id, double x, double y)
+{
+    QList<StageData> next = m_runtimeData->fileData().stages;
+    for (StageData& stage : next) {
+        if (stage.id == id) {
+            stage.x = x;
+            stage.y = y;
+            return setStages(next);
+        }
+    }
+    return false;
+}
+
+bool EditorCore::setStageShape(const QString& id, const PropShape& shape)
+{
+    QList<StageData> next = m_runtimeData->fileData().stages;
+    for (StageData& stage : next) {
+        if (stage.id == id) {
+            stage.shape = shape;
+            return setStages(next);
+        }
+    }
+    return false;
+}
+
+// ---- 双帧段选中态 ----
 
 void EditorCore::setActiveSegment(const std::optional<SegmentRef>& segment)
 {
@@ -651,7 +765,7 @@ void EditorCore::setActiveSegment(const std::optional<SegmentRef>& segment)
         return; // 相同值不重发信号（渲染层每帧都可能重报）
     m_activeSegment = segment;
     emit activeSegmentChanged();
-    // 阶段14：选中双帧段（时间轴帧选择）时清除资源选中态（不重复触发
+    // 选中双帧段（时间轴帧选择）时清除资源选中态（不重复触发
     // setActiveResource，避免其反过来清掉刚设置的段）
     if (segment && !m_activeResourceId.isEmpty()) {
         m_activeResourceId.clear();
@@ -670,7 +784,7 @@ void EditorCore::setActivePath(const std::optional<ActivePathRef>& path)
         return;
     m_activePath = path;
     emit activePathChanged();
-    // 阶段14：选中路径时清除资源选中态（Inspector 回路径页）
+    // 选中路径时清除资源选中态（Inspector 回路径页）
     if (path && !m_activeResourceId.isEmpty()) {
         m_activeResourceId.clear();
         emit activeResourceChanged();
@@ -705,7 +819,7 @@ void EditorCore::pruneActivePath()
     }
 }
 
-// ---- 项目资源库（阶段14）----
+// ---- 项目资源库 ----
 
 QString EditorCore::generateResourceId() const
 {
@@ -993,7 +1107,7 @@ void EditorCore::pruneActiveResource()
         setActiveResource(QString());
 }
 
-// ---- 移动路径（阶段12，全部走命令入撤销栈）----
+// ---- 移动路径（全部走命令入撤销栈）----
 
 const PathData* EditorCore::findPath(const QString& objectId, double from, double to) const
 {
@@ -1061,7 +1175,7 @@ bool EditorCore::resetPath(const QString& objectId, double from, double to)
     return executeCommand(std::make_unique<ResetPathCommand>(objectId, from, to));
 }
 
-// ---- 台下准备区（阶段10）----
+// ---- 台下准备区 ----
 
 const PrepAreaData* EditorCore::findPrepArea(const QString& id) const
 {
@@ -1082,15 +1196,15 @@ bool EditorCore::setPrepAreas(const QList<PrepAreaData>& prepAreas)
         if (area.width <= 0.0 || area.height <= 0.0)
             return false; // 非法尺寸拒绝
         if (ids.contains(area.id) || names.contains(area.name))
-            return false; // id/name 全局唯一
+            return false; // id/name 在准备区内唯一
         ids.insert(area.id);
         names.insert(area.name);
     }
     FileData working = m_runtimeData->fileData();
     if (working.prepAreas == prepAreas)
         return false; // 无变更不提交
-    // 与 setStage 同例：只能在设置窗口调整，不入撤销栈；直改直提交，
-    // dirty 跟踪与 fileDataChanged 刷新路径与命令提交一致
+    // 与 setStages 同例：只能在设置窗口调整，不入撤销栈；直改直提交，
+    // dirty 跟踪与 fileDataChanged 刷新路径与命令提交一致。
     working.prepAreas = prepAreas;
     m_runtimeData->commitFileData(working);
     return true;
@@ -1137,11 +1251,11 @@ QString EditorCore::addPrepArea(double x, double y)
         newName = stem + QString::number(++maxNameNumber);
     } while (takenNames.contains(newName));
 
-    PrepAreaData area;
+    PrepAreaData area; // 宽高使用 400×300 成员默认值
     area.id = newId;
     area.name = newName;
     area.x = x;
-    area.y = y; // 默认 400×300 取 PrepAreaData 成员默认值
+    area.y = y;
     QList<PrepAreaData> next = existing;
     next.append(area);
     if (!setPrepAreas(next))

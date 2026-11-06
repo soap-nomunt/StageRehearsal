@@ -52,7 +52,7 @@ void ensureDuration(FileData& data, double t)
         data.timeline.duration = t;
 }
 
-// ---- 阶段12：路径级联（与关键帧改动同命令快照，撤销/重做严格互逆）----
+// ---- 路径级联（与关键帧改动同命令快照，撤销/重做严格互逆）----
 
 // 段内打帧（插入新帧，非更新端点）→ 段被劈开，该段 PathData 静默丢弃
 void dropPathsContaining(FileData& data, const QString& objectId, double t)
@@ -91,7 +91,7 @@ void rebindPaths(FileData& data, const QString& objectId, double oldT, double ne
     }
 }
 
-// ---- 阶段13 修复：对象位置变更（拖拽/微调/Inspector/打帧/粘贴关键帧）的阻挡校验 ----
+// ---- 对象位置变更（拖拽/微调/Inspector/打帧/粘贴关键帧）的阻挡校验 ----
 // 统一收口在 UpsertKeyframesCommand：所有位置类关键帧写入都经过它。
 // 对位置实际变化（与既有帧值/插入点插值基准不同；纯旋转或值未变跳过）的条目，
 // 在新状态上计算受影响相邻段（更新帧：前一帧→该帧、该帧→后一帧；插入劈段：
@@ -181,8 +181,8 @@ bool editsBlockedPostApply(const FileData& data,
 
 } // namespace
 
-// 阶段13 修复：预览/入口共用的位置变更阻挡查询——把条目模拟应用到 data 副本后
-// 按受影响段扫掠判定（与 UpsertKeyframesCommand::apply 同路径，不改真实数据）
+// 预览与提交共用的位置变更阻挡查询：把条目模拟应用到 data 副本后按受影响段扫掠，
+// 与 UpsertKeyframesCommand::apply 同路径，不改真实数据。
 bool keyframeEditsBlocked(const FileData& data, const QList<ObjectKeyframe>& items)
 {
     FileData working = data;
@@ -229,8 +229,7 @@ void UpsertKeyframesCommand::apply(FileData& data)
         m_captured = true;
     }
     applyUpsertItems(data, m_items); // 含段内劈开丢弃路径级联与时长延长
-    // 阶段13 修复：位置变更的阻挡校验——穿阻挡则整条命令回滚（数据不变 →
-    // executeCommand 无变更丢弃，调用方得 false、零撤销条目）
+    // 穿阻挡则整条命令回滚；executeCommand 因数据不变而丢弃，调用方得 false、零撤销条目。
     if (editsBlockedPostApply(data, m_oldKeyframes, m_oldPaths, m_items))
         revert(data);
 }
@@ -275,7 +274,7 @@ void RemoveKeyframesCommand::apply(FileData& data)
         const int index = keyframeIndexAt(object->keyframes, ref.t);
         if (index >= 0) {
             object->keyframes.removeAt(index);
-            dropPathsAtEndpoint(data, ref.id, ref.t); // 阶段12：相邻两段路径丢弃
+            dropPathsAtEndpoint(data, ref.id, ref.t); // 相邻两段路径丢弃
         }
     }
 }
@@ -316,7 +315,7 @@ void MoveKeyframeCommand::apply(FileData& data)
     moved.t = m_newT;
     object->keyframes.removeAt(index);
     upsertKeyframe(object->keyframes, moved); // 目标时刻已有帧 → 覆盖
-    rebindPaths(data, m_id, m_oldT, m_newT);  // 阶段12：段标识跟随重绑定
+    rebindPaths(data, m_id, m_oldT, m_newT);  // 段标识跟随重绑定
     ensureDuration(data, m_newT);
 }
 
@@ -366,7 +365,7 @@ void MoveKeyframesCommand::apply(FileData& data)
         moved.t = qMax(0.0, ref.t + m_deltaT);
         object->keyframes.removeAt(index);
         upsertKeyframe(object->keyframes, moved); // 目标时刻已有帧 → 覆盖
-        rebindPaths(data, ref.id, ref.t, moved.t); // 阶段12：段标识跟随重绑定
+        rebindPaths(data, ref.id, ref.t, moved.t); // 段标识跟随重绑定
         ensureDuration(data, moved.t);
     }
 }

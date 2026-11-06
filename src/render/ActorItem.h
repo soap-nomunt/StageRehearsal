@@ -1,9 +1,8 @@
 #pragma once
 
-// 演员图元：半径 AppSettings::actorRadiusCm 的圆 + 圆外指向局部 +y 的白色朝向三角。
-// 圆心为定位点；朝向由 setRotation 表达（入口处经 RenderUtil 换算一次）。
-// 阶段3：支持选中高亮与白三角朝向手柄命中测试；鼠标手势由 StageView 统一实现。
-// 阶段3.6：白三角移到圆形外侧（底边贴圆周外、尖端朝外），命中/旋转语义不变。
+// 演员图元：以圆心为定位点，半径取 AppSettings::actorRadiusCm；圆外白色三角指向局部 +y。
+// 朝向由 setRotation 表达（入口处经 RenderUtil 换算）；支持选中高亮和朝向手柄命中，
+// 鼠标手势由 StageView 统一实现。
 
 #include "StageObjectItem.h"
 

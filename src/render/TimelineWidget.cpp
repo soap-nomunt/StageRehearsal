@@ -55,7 +55,7 @@ QString groupTitle(ObjectType type, int count)
     switch (type) {
     case ObjectType::Actor:  stem = QStringLiteral("演员"); break;
     case ObjectType::Screen: stem = QStringLiteral("屏风"); break;
-    case ObjectType::Prop:   stem = QStringLiteral("道具"); break; // 阶段13
+    case ObjectType::Prop:   stem = QStringLiteral("道具"); break;
     case ObjectType::Group:  stem = QStringLiteral("空对象"); break; // 不出现在轨道区
     }
     return QStringLiteral("%1（%2）").arg(stem).arg(count);
@@ -105,16 +105,12 @@ bool audioFormatForSuffix(const QString& suffix, QMediaFormat::FileFormat& forma
 
 } // namespace
 
-// 时间轴画布：标尺/场次标签行/轨道/关键帧点/游标的绘制与鼠标编辑。
-// 横向滚动由外层 QScrollArea 提供；绘制时按滚动偏移把左侧名列钉住（冻结列）。
-// 画布统一选择模型（局部状态）：游标/关键帧/场次标签/轨道四类互斥选中，
-// 轨道选中与对象 SelectionModel 联动；命中优先级：关键帧点 > 场次标签 >
-// 游标手柄/线 > 轨道行 > 空白。
-// 阶段12 双帧态：恰好选中同一对象相邻两帧（两帧间无该对象其他关键帧）时派生
-// SegmentRef 上报 EditorCore（activeSegment），主视口据以绘制两帧幽灵+直线；
-// Ctrl 加选第二帧不满足同对象相邻 = 替换为新单选。清除路径：点空白/单选他帧
-// 他对象/轨道选中变化/播放开始/fileReplaced/命令提交后防御（rebuildRows 剔除
-// 失效帧引用后重派生，帧或相邻性不存在即清除）。
+// 时间轴画布：绘制并编辑标尺、标签、对象轨道、音轨、片段与游标。
+// 名列按外层 QScrollArea 的滚动偏移冻结。画布局部选择互斥，对象轨道与
+// SelectionModel 联动；对象区命中顺序为关键帧 > 标签 > 游标 > 轨道 > 空白，
+// 音轨内片段及其裁剪柄优先于游标和轨道。
+// 恰好选中同对象相邻两帧时上报 activeSegment，驱动主视口幽灵与路径；Ctrl 加选
+// 不满足相邻性则替换为单选。rebuildRows 剔除失效引用并重新判定相邻性。
 class TimelineCanvas : public QWidget {
 public:
     TimelineCanvas(EditorCore* core, QScrollArea* scrollOwner, QWidget* parent = nullptr)
@@ -274,7 +270,7 @@ public:
             m_sel = CanvasSel::None;
         }
 
-        // 命令提交后防御（阶段12）：剔除失效帧引用后重派生段——
+        // 命令提交后防御：剔除失效帧引用后重派生段——
         // 帧不存在或相邻性被破坏（段内打帧/移帧/删帧/撤销重做）即清除双帧态
         updateActiveSegment();
 
@@ -305,7 +301,7 @@ public:
             m_selectedAudioTrackId.clear();
             m_selectedAudioClipId.clear();
         }
-        updateActiveSegment(); // 轨道选中变化清除双帧态（阶段12）
+        updateActiveSegment(); // 轨道选中变化清除双帧态
         update();
     }
 
@@ -972,10 +968,8 @@ protected:
         QWidget::wheelEvent(event); // 交给滚动区（纵向滚动）
     }
 
-    // 画布快捷键仲裁（只拦"画布选择非空"的情形，否则落回编辑菜单对象语义）：
-    // Delete：关键帧/场次标签选中时归画布；Ctrl+C：关键帧选中时归画布；
-    // Ctrl+V：关键帧剪贴板非空时归画布。不接受 ShortcutOverride 则不拦截，
-    // 主窗口编辑菜单（对象级复制/粘贴/删除）与视口方向键行为不变
+    // ShortcutOverride：Delete 需选中关键帧/标签/音频片段，Ctrl+C 需选中关键帧；
+    // Ctrl+V 需关键帧剪贴板非空且未选音轨/片段。其它情况落回主窗口对象语义。
     bool event(QEvent* event) override
     {
         if (event->type() == QEvent::ShortcutOverride) {
@@ -1039,7 +1033,7 @@ private:
         return x >= leftEdge && x < leftEdge + TimelineWidget::kNameColW;
     }
 
-    // ---- 画布选择切换（四类互斥：选中一类清空其它类）----
+    // ---- 画布选择切换（选中一类清空其它类）----
     void selectCursor()
     {
         m_sel = CanvasSel::Cursor;
@@ -1217,8 +1211,7 @@ private:
                 return;
             }
         }
-        // 阶段12 相邻性约束：加选第二帧限同一对象且相邻（两帧间无该对象其他关键帧），
-        // 满足则进入双帧态；不相邻/跨对象 = 替换为新单选。第三帧起维持既有追加语义
+        // 第二帧仅在同对象且相邻时形成双帧段，否则替换为单选；第三帧起仍可追加。
         if (refs.size() == 1) {
             const QPair<QString, double>& first = refs.first();
             if (first.first == id && keysAdjacent(id, first.second, t)) {
@@ -1233,7 +1226,7 @@ private:
         selectKeys(refs);
     }
 
-    // ---- 双帧态派生与上报（阶段12）----
+    // ---- 双帧态派生与上报 ----
 
     // 同对象两帧相邻判定：两帧都存在且之间无该对象其他关键帧（关键帧按 t 有序，
     // 此处对乱序也成立——区间扫描不看顺序）
@@ -1349,7 +1342,7 @@ private:
     QScrollArea* m_scrollOwner = nullptr; // 不拥有（冻结名列用其滚动偏移）
 
     QList<Row> m_rows;
-    QSet<QString> m_collapsedGroups; // "actor"/"screen"，随重建保持（成员变量天然保留）
+    QSet<QString> m_collapsedGroups; // 对象类型或 "audio"，重建后保留折叠态
     QSet<QString> m_missingAudioFiles;
     double m_pxPerSec = 20.0;        // 默认 60s → 1200px，默认宽度内整体可见
 
@@ -1361,7 +1354,7 @@ private:
     QString m_selectedAudioTrackId;
     QString m_selectedAudioClipId;
 
-    // 游标拖动 / 关键帧拖动 / 标签拖动状态
+    // 游标、关键帧、标签与音频裁剪手势状态
     bool m_scrubbing = false;
     bool m_keyDragArmed = false;  // 按下待命，越过阈值转 m_keyDragging
     bool m_keyDragging = false;
@@ -1536,7 +1529,7 @@ TimelineWidget::TimelineWidget(EditorCore* editorCore, SaveGate ensureSaved, QWi
         if (playing)
             m_canvas->clearKeySelection();
     });
-    // 阶段12：新建/打开文件双帧态随文件替换清除（rebuildRows 亦有防御，此为明示路径）
+    // 新建/打开文件双帧态随文件替换清除（rebuildRows 亦有防御，此为明示路径）
     connect(runtime, &RuntimeData::fileReplaced, m_canvas, [this] {
         m_fileProbeHandlers.clear();
         m_resourceProbeHandlers.clear();

@@ -48,7 +48,7 @@ QDoubleSpinBox* makeCmSpinBox(QWidget* parent, double min, double max, double st
 QDoubleSpinBox* makeRotationSpinBox(QWidget* parent)
 {
     auto* spin = new QDoubleSpinBox(parent);
-    spin->setRange(0.0, 359.9); // 需求角度制，归一化到 [0,360)
+    spin->setRange(0.0, 359.9); // 数据角度制，归一化到 [0,360)
     spin->setDecimals(1);
     spin->setSingleStep(1.0);
     spin->setWrapping(true);
@@ -212,8 +212,7 @@ InspectorPanel::InspectorPanel(EditorCore* editorCore, QWidget* parent)
     groupForm->addRow(QStringLiteral("名称"), m_groupName);
     m_stack->addWidget(groupPage);
 
-    // ---- 路径页（阶段12）：名称（派生只读）+ 连线类型 + 圆心角行 + 路径点 t +
-    // 只读段时长/弧长；一切提交走命令入撤销栈 ----
+    // ---- 路径页：派生名称、连线类型、圆心角、路径点 t 与只读段指标 ----
     m_pathPage = new QWidget(this);
     {
         auto* pathLayout = new QVBoxLayout(m_pathPage);
@@ -279,10 +278,9 @@ InspectorPanel::InspectorPanel(EditorCore* editorCore, QWidget* parent)
         pathLayout->addWidget(m_pathMetrics);
         pathLayout->addStretch();
     }
-    m_stack->addWidget(m_pathPage); // 第五页（index 4）
+    m_stack->addWidget(m_pathPage);
 
-    // ---- 道具页（第六页 index 5）：名称/位置/朝向/颜色 + 缩放 + 绑定 +
-    // 可供站立 + 编辑形状 + 只读实际尺寸 ----
+    // ---- 道具页 ----
     m_propPage = new QWidget(this);
     auto* propForm = new QFormLayout(m_propPage);
     m_propName = new QLineEdit(m_propPage);
@@ -337,7 +335,7 @@ InspectorPanel::InspectorPanel(EditorCore* editorCore, QWidget* parent)
     propForm->addRow(QStringLiteral("实际尺寸"), m_propActualSize);
     m_stack->addWidget(m_propPage);
 
-    // ---- 资源页（阶段14，第七页 index 6）：公共信息 + 图片预览 / 音频试听 ----
+    // ---- 资源页：公共信息 + 图片预览 / 音频试听 ----
     m_resourcePage = new QWidget(this);
     {
         auto* resourceLayout = new QVBoxLayout(m_resourcePage);
@@ -434,18 +432,18 @@ InspectorPanel::InspectorPanel(EditorCore* editorCore, QWidget* parent)
     connect(m_actorColor, &QPushButton::clicked, this, &InspectorPanel::pickColor);
     connect(m_screenColor, &QPushButton::clicked, this, &InspectorPanel::pickColor);
     connect(m_propColor, &QPushButton::clicked, this, &InspectorPanel::pickColor);
-    // 阶段13：道具缩放/站立提交
+    // 道具缩放/站立提交
     connect(m_propScaleX, &QDoubleSpinBox::valueChanged, this, &InspectorPanel::commitPropScale);
     connect(m_propScaleY, &QDoubleSpinBox::valueChanged, this, &InspectorPanel::commitPropScale);
     connect(m_propStandable, &QCheckBox::toggled, this, &InspectorPanel::commitPropStandable);
     connect(m_propEditShape, &QPushButton::clicked, this, &InspectorPanel::editPropShape);
-    // 阶段12：路径页提交（一切走命令入撤销栈；currentIndexChanged 同 spin 的
+    // 路径页提交（一切走命令入撤销栈；currentIndexChanged 同 spin 的
     // valueChanged 模式：程序回显走 m_updating 屏蔽，用户切换才提交）
     connect(m_pathType, &QComboBox::currentIndexChanged,
             this, &InspectorPanel::commitPathType);
     connect(m_pathPointT, &QDoubleSpinBox::valueChanged,
             this, &InspectorPanel::commitPathPointT);
-    // 阶段14：资源页（别名提交 + 试听控制）
+    // 资源页（别名提交 + 试听控制）
     connect(m_resourceName, &QLineEdit::editingFinished,
             this, &InspectorPanel::commitResourceName);
     connect(m_resourcePlay, &QPushButton::clicked,
@@ -466,7 +464,7 @@ InspectorPanel::InspectorPanel(EditorCore* editorCore, QWidget* parent)
             this, &InspectorPanel::refresh);
     connect(m_editorCore->runtimeData(), &RuntimeData::fileDataChanged,
             this, &InspectorPanel::refresh);
-    // 阶段12：选中路径变化 → 切路径页/回对象页；阶段14：资源选中变化 → 资源页
+    // 选中路径变化 → 切路径页/回对象页；资源选中变化 → 资源页
     connect(m_editorCore, &EditorCore::activePathChanged,
             this, &InspectorPanel::refresh);
     connect(m_editorCore, &EditorCore::activeResourceChanged,
@@ -495,7 +493,7 @@ void InspectorPanel::refresh()
         return;
     m_updating = true;
 
-    // 阶段14：资源选中优先（选择仲裁保证与对象/路径互斥）
+    // 资源选中优先（选择仲裁保证与对象/路径互斥）
     if (!m_editorCore->activeResourceId().isEmpty()) {
         refreshResourcePage();
         m_stack->setCurrentWidget(m_resourcePage);
@@ -504,7 +502,7 @@ void InspectorPanel::refresh()
     }
     clearResourcePreviewCache(); // 离开资源页：释放图片缓存（试听清理由 EditorCore 负责）
 
-    // 阶段12：选中路径优先于对象表单（点选白线 → 路径页）
+    // 选中路径优先于对象表单（点选白线 → 路径页）
     if (m_editorCore->activePath()) {
         refreshPathPage();
         m_stack->setCurrentWidget(m_pathPage);
@@ -515,7 +513,7 @@ void InspectorPanel::refresh()
 
     const ObjectData* object = currentObject();
     if (!object) {
-        // 多选或无选中：清空表单
+        // 多选或无选中：显示占位页。
         const int count = m_editorCore->selection()->count();
         m_emptyLabel->setText(count > 1
                                   ? QStringLiteral("已选中 %1 个对象").arg(count)
@@ -530,7 +528,7 @@ void InspectorPanel::refresh()
         m_groupName->setText(object->name);
         m_stack->setCurrentIndex(3);
     } else if (object->type == ObjectType::Prop) {
-        // 道具（阶段13）：位置/朝向显示当前时刻插值结果；缩放/站立/尺寸为静态属性
+        // 位置/朝向回显当前时刻插值；缩放、站立和尺寸是静态属性。
         const Transform shown =
             TimelinePlayer::interpolate(*object, m_editorCore->runtimeData()->fileData().paths,
                                         m_editorCore->timelinePlayer()->currentTime());
@@ -548,7 +546,7 @@ void InspectorPanel::refresh()
                 .arg(propShapeDepth(*object) * object->scaleY, 0, 'f', 1));
         m_stack->setCurrentWidget(m_propPage);
     } else if (object->type == ObjectType::Screen) {
-        // 位置/朝向显示当前时刻插值结果（显示值与数据值分离；阶段12 起含路径）
+        // 位置/朝向显示当前时刻的路径插值，与数据值分离。
         const Transform shown =
             TimelinePlayer::interpolate(*object, m_editorCore->runtimeData()->fileData().paths,
                                         m_editorCore->timelinePlayer()->currentTime());
@@ -657,7 +655,7 @@ void InspectorPanel::updateColorButton(QPushButton* button, const QColor& color)
                               .arg(color.isValid() ? color.name() : QStringLiteral("#808080")));
 }
 
-// ---- 阶段12：路径页 ----
+// ---- 路径页 ----
 
 void InspectorPanel::refreshPathPage()
 {
@@ -720,7 +718,6 @@ void InspectorPanel::rebuildPathAngleRows(int legCount)
     m_pathAngleSegmentValid = true;
     m_pathAngleLegCount = legCount;
 
-    // 清空旧行
     m_pathAngleLabels.clear();
     m_pathAngleSpins.clear();
     while (QLayoutItem* item = m_pathAnglesLayout->takeAt(0)) {
@@ -759,7 +756,7 @@ void InspectorPanel::rebuildPathAngleRows(int legCount)
             if (m_updating)
                 return;
             const auto& activePath = *m_editorCore->activePath();
-            // 阶段13 任务3：穿入阻挡区被拒 → 回弹回显当前值
+            // 穿入阻挡区被拒 → 回弹回显当前值
             if (!m_editorCore->setPathLegAngle(activePath.segment.objectId,
                                                activePath.segment.from,
                                                activePath.segment.to, i, value))
@@ -773,7 +770,7 @@ void InspectorPanel::commitPathType(int index)
     if (m_updating || !m_editorCore->activePath())
         return;
     const auto& segment = m_editorCore->activePath()->segment;
-    // 阶段13 任务3：穿入阻挡区被拒 → 回弹回显当前类型
+    // 穿入阻挡区被拒 → 回弹回显当前类型
     if (!m_editorCore->setPathType(segment.objectId, segment.from, segment.to,
                                    index == 1 ? PathType::Arc : PathType::Line))
         refresh();
@@ -789,10 +786,10 @@ void InspectorPanel::commitPathPointT()
     if (!m_editorCore->setPathPointT(activePath.segment.objectId, activePath.segment.from,
                                      activePath.segment.to, activePath.pointIndex,
                                      m_pathPointT->value()))
-        refresh(); // 阶段13 任务3：被拒回弹
+        refresh(); // 被拒回弹
 }
 
-// ---- 阶段13：道具页 ----
+// ---- 道具页 ----
 
 void InspectorPanel::commitPropScale()
 {
@@ -804,8 +801,7 @@ void InspectorPanel::commitPropScale()
     double targetX = m_propScaleX->value();
     double targetY = m_propScaleY->value();
     if (m_propScaleLink->isChecked()) {
-        // 绑定（决策4）：一方改动多少、另一方同步增减同一增量（非等比锁比值）；
-        // 切换开关本身不改值
+        // 绑定后另一方同步增减同一增量，而非锁定比值；切换本身不改值。
         auto* source = qobject_cast<QDoubleSpinBox*>(sender());
         if (source == m_propScaleX)
             targetY = qBound(0.1, object->scaleY + (targetX - object->scaleX), 100.0);
@@ -860,7 +856,7 @@ double InspectorPanel::propShapeDepth(const ObjectData& object) const
     return hi - lo;
 }
 
-// ---- 阶段14：资源页 ----
+// ---- 资源页 ----
 
 void InspectorPanel::refreshResourcePage()
 {

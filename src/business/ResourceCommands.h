@@ -1,7 +1,7 @@
 #pragma once
 
-// 项目资源命令（阶段14）：只修改 FileData::resources 内存副本，不进行任何磁盘
-// IO（文件复制在命令构造前由 ResourceWindow 完成；删除/撤销不删除物理文件）。
+// 项目资源命令只修改 FileData::resources 副本，不进行磁盘 IO。
+// 文件复制在命令构造前由 ResourceWindow 完成；删除/撤销不删除物理文件。
 // 唯一性/非空校验在 EditorCore 入口完成，命令本身不校验。
 
 #include "Commands.h"
